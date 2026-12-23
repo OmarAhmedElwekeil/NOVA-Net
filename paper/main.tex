@@ -9,12 +9,13 @@
 \usepackage{multirow}
 \usepackage{xcolor}
 \usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc}
 \usepackage[hidelinks]{hyperref}
 \usepackage{url}
 
 \graphicspath{{figures/}}
 \renewcommand{\arraystretch}{1.12}
-% let figures sit closer to the text that cites them
 \renewcommand{\topfraction}{0.9}
 \renewcommand{\dbltopfraction}{0.9}
 \renewcommand{\bottomfraction}{0.6}
@@ -27,7 +28,7 @@
 
 \begin{document}
 
-\title{NOVA-Net: Predicting the Processing Level of Packaged Foods from Nutrition, Ingredients and Categories with Open Food Facts}
+\title{NOVA-Net: Metaheuristic Hyperparameter Optimisation of RBF, LVQ and Neuro-Fuzzy Classifiers for Predicting the Processing Level of Packaged Foods}
 
 \author{
 \IEEEauthorblockN{Omar Ahmed Elwekeil}
@@ -46,215 +47,203 @@ ID: 320230212}
 \maketitle
 
 \begin{abstract}
-Ultra-processed foods are associated with obesity, type 2 diabetes and cardiovascular disease, yet most packaged products carry no processing label. The NOVA system rates processing from 1 (unprocessed) to 4 (ultra-processed), but only 23.3\% of the 4.8 million products in the Open Food Facts database have a NOVA group. NOVA-Net predicts a product's NOVA group from its nutrition facts, ingredient text and category tags. We study the 993,157 United States products in the database, of which 388,530 are labeled. The data are difficult: the classes are imbalanced 28:1, ingredient-derived inputs are missing for 88\% of unlabeled products, up to 4\% of nutrient values are physically impossible, and a copy of the label is hidden inside the nested nutrient records. On a stratified sample of 120,000 labeled products we build an 84-feature representation and compare eleven dimensionality-reduction methods (PCA, LDA, SVD, Kernel PCA, SNE, t-SNE, UMAP, metric and non-metric MDS, Isomap, LLE), K-Means clustering, twelve feature-selection methods (filter, wrapper, embedded and two metaheuristics) and five classifiers. LDA is the only 2-D projection that separates the classes (kNN accuracy 79.5\%, K-Means ARI 0.42). Feature selection can remove up to 40 features at a cost of at most 0.013 macro-F1. A Random Forest reaches 93.8\% accuracy, 0.910 macro-F1 and 0.990 ROC-AUC on a held-out 20\% test set, and 78\% of its errors are between neighbouring NOVA groups. Ablations show that ingredient text carries most of the signal (0.846 macro-F1 alone) while nutrients alone reach 0.696. We discuss why Open Food Facts' rule-based labels shape these results and what they imply for labeling the products that lack a NOVA group.
+Ultra-processed foods are linked to obesity, type 2 diabetes and cardiovascular disease, yet packaged products carry no processing label. The NOVA system rates processing from 1 (unprocessed) to 4 (ultra-processed), but only 23.7\% of the 4.9 million products in Open Food Facts have a NOVA group. NOVA-Net predicts the NOVA group of United States products (1,006,843 products, 396,467 labeled) from nutrition facts, ingredient text and category tags. The data are difficult: the classes are imbalanced 23:1, ingredient text is missing for 88.6\% of unlabeled products, nutrient values contain crowd-entry errors, and a copy of the label is hidden inside the nested nutrient records. On a stratified sample of 120,000 labeled products we build an 84-feature representation and run a two-phase study. Phase~1 tunes eleven dimensionality-reduction methods on a grid of 85 settings and confirms each choice on fresh samples, compares twelve feature-selection methods and five classical classifiers. Phase~2 compares five clustering families and five neural and neuro-fuzzy classifiers (feedforward MLP, Elman recurrent network, RBF network, LVQ and ANFIS) whose hyperparameters are optimised by four metaheuristics (genetic algorithm, particle swarm optimisation, grey wolf optimiser, differential evolution) against random search with an equal budget. All networks are trained as GPU \emph{populations}, which evaluates a metaheuristic generation 5--8 times faster than training its members one by one. Tuning raises the test macro-F1 of the RBF network from 0.695 to 0.816, of LVQ from 0.666 to 0.797 and of ANFIS from 0.698 to 0.784; the best network, a tuned Elman network, reaches 0.894 macro-F1 and 0.987 ROC-AUC. With the small budget we could afford (24 evaluations per run, one seed), random search was as good as the metaheuristics (Friedman $p = 0.52$), and a Random Forest from Phase~1 remains the best model (0.920 macro-F1, 94.2\% accuracy, significantly better than every network by McNemar's test). We discuss why Open Food Facts' rule-based labels shape these results and what a larger tuning budget would need to show.
 \end{abstract}
 
 \begin{IEEEkeywords}
-food processing, NOVA classification, ultra-processed food, Open Food Facts, dimensionality reduction, feature selection, genetic algorithm, particle swarm optimisation, random forest, class imbalance, data leakage
+NOVA classification, ultra-processed food, Open Food Facts, hyperparameter optimisation, metaheuristics, genetic algorithm, particle swarm optimisation, grey wolf optimiser, differential evolution, RBF network, learning vector quantisation, ANFIS, Elman network, clustering, dimensionality reduction, GPU
 \end{IEEEkeywords}
 
 %% =========================================================
 \section{Introduction}
 
-Diets high in ultra-processed food are linked to obesity, type 2 diabetes, cardiovascular disease, depression and all-cause mortality~\cite{lane2024bmj}. The NOVA classification~\cite{monteiro2019nova} groups foods by the extent and purpose of industrial processing into four classes: (1) unprocessed or minimally processed foods such as fruit, vegetables, plain milk and eggs; (2) processed culinary ingredients such as oils, butter, sugar and salt; (3) processed foods such as canned vegetables, cheese and simple breads; and (4) ultra-processed foods, industrial formulations such as soft drinks, packaged snacks and reconstituted meat that typically contain additives with cosmetic functions. Unlike nutrient-based scores, NOVA does not appear on food packages, so consumers, researchers and public-health agencies cannot easily tell how processed a product is.
+Diets high in ultra-processed food are linked to obesity, type 2 diabetes, cardiovascular disease, depression and all-cause mortality~\cite{lane2024bmj}. The NOVA classification~\cite{monteiro2019nova} groups foods by the extent and purpose of industrial processing: (1) unprocessed or minimally processed foods such as fruit, vegetables, plain milk and eggs; (2) processed culinary ingredients such as oils, butter, sugar and salt; (3) processed foods such as canned vegetables, cheese and simple breads; and (4) ultra-processed foods, industrial formulations such as soft drinks, packaged snacks and reconstituted meat that typically contain additives with cosmetic functions. NOVA does not appear on food packages, so consumers, researchers and public-health agencies cannot easily tell how processed a product is.
 
-Open Food Facts (OFF)~\cite{off} is a non-profit, crowd-sourced database of packaged foods. It assigns a NOVA group to products for which it has enough information, but in the current export only 1,120,043 of 4,807,583 products (23.3\%) have one. A model that predicts NOVA from whatever information \emph{is} available could label the remaining products and support large-scale dietary research and consumer tools.
+Open Food Facts (OFF)~\cite{off} is a crowd-sourced database of packaged foods. It assigns a NOVA group to products with enough information, but in the current export only 1,157,022 of 4,876,273 products (23.7\%) have one. A model that predicts NOVA from whatever information \emph{is} available could label the remaining products and support large-scale dietary research.
 
-NOVA-Net is a course project that builds such a model. Its first phase, reported here, has two parts. The first is a full exploratory analysis of the United States subset of OFF, which shows how difficult the data are. The second applies and compares the main families of techniques from the course: linear and nonlinear dimensionality reduction, clustering, feature selection, and supervised classification with a complete evaluation.
+Machine-learning NOVA classifiers so far use random forests, gradient boosting or fine-tuned language models~\cite{menichetti2023foodprox,arora2025fndds,arora2025off,hu2023nutrients}. Classical neural and neuro-fuzzy models, such as radial basis function (RBF) networks, learning vector quantisation (LVQ) and adaptive neuro-fuzzy inference systems (ANFIS), have not been studied for this task. These models are attractive because they are compact and partly interpretable (prototypes, Gaussian centres, fuzzy rules), but they are known to be sensitive to their hyperparameters. Metaheuristics are a common way to tune them, yet they are rarely compared fairly with random search at an equal budget~\cite{bergstra2012random}.
+
+NOVA-Net is a two-phase course project. \textbf{Phase~1} analyses the US subset of OFF, tunes and compares dimensionality-reduction methods, compares feature-selection methods and trains classical classifiers. \textbf{Phase~2} studies clustering and asks the research question:
+
+\begin{quote}
+\emph{Do metaheuristic optimisers (GA, PSO, GWO, DE) find better hyperparameters for RBF and LVQ networks than random search with the same budget, and how do the tuned networks compare with a classical MLP and with tree-ensemble baselines?}
+\end{quote}
 
 Our contributions are:
 \begin{itemize}
-    \item A reproducible pipeline that loads the 7.7\,GB Parquet export with DuckDB, flattens nested nutrient records, removes target leakage and impossible values, and produces a cleaned table of 993,157 US products.
-    \item A quantitative study of the data's difficulties: 28:1 class imbalance, missing values, crowd-entry errors, noisy text, correlated nutrients, high-cardinality tags and sparse, high-dimensional text.
-    \item A comparison of eleven dimensionality-reduction methods, including an implementation of the original SNE, scored by class separation, kNN accuracy, trustworthiness and agreement of K-Means clusters with the labels.
-    \item A comparison of twelve feature-selection methods (filter, wrapper, embedded, genetic algorithm and binary particle swarm optimisation) under one common evaluator.
-    \item Five classifiers trained on three feature sets and evaluated with accuracy, error rate, precision, recall, F1, ROC-AUC, confusion matrices, 5-fold cross-validation, over- and underfitting diagnostics, and ablations by feature group, compared with four published NOVA classifiers.
+    \item A reproducible pipeline (Fig.~\ref{fig:pipeline}) that loads the 7.9\,GB Parquet export with DuckDB, flattens nested nutrient records, removes target leakage and impossible values, and produces a cleaned table of 1,006,843 US products.
+    \item A tuned comparison of eleven dimensionality-reduction methods: each method is tuned on a grid (85 settings in total), and the chosen setting is confirmed against its default on three fresh samples.
+    \item A comparison of five clustering families (hierarchical, K-Means, fuzzy c-means, SOM, DBSCAN) before and after reduction, with internal and external validity indices.
+    \item GPU \emph{population training} of MLP, Elman, RBF, LVQ and ANFIS: all candidate settings of a metaheuristic generation are trained together in one tensor program, 5--8 times faster than one by one.
+    \item A controlled comparison of four metaheuristics against random search for hyperparameter optimisation of five networks, with statistical tests, and a full evaluation against twelve feature-selection methods, five classical classifiers and four published NOVA classifiers.
 \end{itemize}
 
-Section~\ref{sec:related} reviews related work. Section~\ref{sec:data} describes the dataset and Section~\ref{sec:method} the methodology. Section~\ref{sec:eda} reports the exploratory analysis, Section~\ref{sec:reduction} the reduction and clustering results, Section~\ref{sec:selection} feature selection, and Section~\ref{sec:models} the classifiers and their evaluation. Section~\ref{sec:discussion} interprets the results and Section~\ref{sec:conclusion} concludes.
+Section~\ref{sec:related} reviews related work and Section~\ref{sec:data} describes the dataset. Section~\ref{sec:method} presents the methodology. Sections~\ref{sec:eda}--\ref{sec:models2} report the results: exploratory analysis, reduction, clustering, feature selection, classical classifiers and the tuned neural and neuro-fuzzy classifiers. Section~\ref{sec:discussion} discusses them, Section~\ref{sec:limits} lists the limitations and Section~\ref{sec:conclusion} concludes.
 
 %% =========================================================
 \section{Related Work}
 \label{sec:related}
 
 \subsection{The NOVA classification and its automation}
-Monteiro \emph{et al.}~\cite{monteiro2019nova} define the NOVA groups and the ``markers'' of ultra-processing: cosmetic additives (colours, flavours, emulsifiers, sweeteners) and industrial ingredients rarely used in home cooking (hydrolysed proteins, maltodextrin, invert sugar). Assigning NOVA by hand requires reading the full ingredient list and knowing how the product was made, which does not scale to millions of products. OFF implements a rule-based version of these criteria~\cite{offnova}: a product starts in group~1 and moves to group 2, 3 or 4 when its categories or ingredients match marker lists. The NOVA labels in OFF are therefore themselves the output of a deterministic procedure, a fact that shapes every model trained on them (Section~\ref{sec:discussion}).
+Monteiro \emph{et al.}~\cite{monteiro2019nova} define the NOVA groups and the ``markers'' of ultra-processing: cosmetic additives (colours, flavours, emulsifiers, sweeteners) and industrial ingredients rarely used at home (hydrolysed proteins, maltodextrin, invert sugar). OFF implements a rule-based version of these criteria~\cite{offnova}: a product starts in group~1 and moves to group 2, 3 or 4 when its categories or ingredients match marker lists. The NOVA labels in OFF are therefore themselves the output of a deterministic procedure, which shapes every model trained on them (Section~\ref{sec:discussion}).
 
 \subsection{Machine-learning prediction of NOVA}
-Menichetti \emph{et al.}~\cite{menichetti2023foodprox} showed that the degree of processing can be predicted from nutrient concentrations alone. Their FoodProX random-forest model, trained on 7,253 manually classified foods from the US Food and Nutrient Database for Dietary Studies (FNDDS), reached one-vs-rest ROC-AUC between 0.963 and 0.980 per class. Arora \emph{et al.}~\cite{arora2025fndds} compared gradient-boosting models on FNDDS with 13 to 102 nutrients and reported F1 between 0.928 and 0.941. In a follow-up on OFF itself~\cite{arora2025off}, with 480,000 to 875,000 products and 7 to 44 nutrients, accuracy dropped to 0.80--0.85 and F1 to 0.79--0.84. This drop shows how much harder crowd-sourced branded-product data are than curated generic foods.
+Menichetti \emph{et al.}~\cite{menichetti2023foodprox} predicted processing from nutrient concentrations alone: their FoodProX random forest, trained on 7,253 manually classified foods from the US Food and Nutrient Database for Dietary Studies (FNDDS), reached one-vs-rest ROC-AUC of 0.963--0.980 per class. Arora \emph{et al.} compared gradient-boosting models on FNDDS (F1 0.928--0.941)~\cite{arora2025fndds} and on OFF with 480,000--875,000 products, where accuracy dropped to 0.80--0.85~\cite{arora2025off}. Hu \emph{et al.}~\cite{hu2023nutrients} classified products from their ingredient text with a fine-tuned MiniLM model (accuracy 0.979 on Canadian and 0.948 on US products). None of these studies uses RBF, LVQ or neuro-fuzzy models, or tunes hyperparameters with metaheuristics.
 
-Hu \emph{et al.}~\cite{hu2023nutrients} instead classified products from their ingredient text. A fine-tuned MiniLM language model trained on 18,916 manually labeled Canadian products reached 0.979 accuracy, and 0.948 on US branded foods. An XGBoost model on nutrients only reached 0.890. Their results suggest that ingredient text carries more information about processing than nutrients do, a conclusion our ablations confirm (Section~\ref{sec:ablation}).
+\subsection{Dimensionality reduction and clustering}
+Linear methods (PCA, LDA, SVD~\cite{bishop2006}) project data onto directions of maximum variance or class separation. Manifold methods preserve geodesic distances (Isomap~\cite{tenenbaum2000isomap}), local reconstructions (LLE~\cite{roweis2000lle}), neighbour probabilities (SNE~\cite{hinton2002sne}, t-SNE~\cite{vandermaaten2008tsne}), a fuzzy neighbour graph (UMAP~\cite{mcinnes2018umap}) or pairwise distances (MDS~\cite{borg2005mds}). Clustering families include hierarchical agglomeration (Ward~\cite{ward1963}), partitional K-Means, fuzzy c-means~\cite{bezdek1984fcm}, competitive learning in self-organising maps (SOM~\cite{kohonen1990som}) and density-based DBSCAN~\cite{ester1996dbscan}.
 
-\subsection{Dimensionality reduction and feature selection}
-Linear methods such as PCA and LDA~\cite{bishop2006} project data onto directions of maximum variance or maximum class separation. Nonlinear manifold methods preserve other structure: geodesic distances (Isomap~\cite{tenenbaum2000isomap}), local linear reconstructions (LLE~\cite{roweis2000lle}), neighbour probabilities (SNE~\cite{hinton2002sne}, t-SNE~\cite{vandermaaten2008tsne}) or a fuzzy neighbour graph (UMAP~\cite{mcinnes2018umap}). Multidimensional scaling~\cite{borg2005mds} preserves pairwise distances (metric) or their rank order (non-metric). Feature-selection methods are commonly grouped into filters, wrappers and embedded methods~\cite{guyon2003}. Metaheuristics such as genetic algorithms~\cite{holland1975} and binary particle swarm optimisation~\cite{kennedy1997bpso} search the space of feature subsets directly. To our knowledge, no prior work has compared these method families on NOVA prediction.
+\subsection{Neural and neuro-fuzzy classifiers}
+The multilayer perceptron (MLP) trained by backpropagation~\cite{rumelhart1986} is the classical feedforward network; Elman's simple recurrent network~\cite{elman1990} adds a feedback loop through context units. RBF networks~\cite{broomhead1988rbf} use Gaussian hidden units with centres usually placed by clustering and a linear output layer fitted in closed form. LVQ~\cite{kohonen1990som} classifies by the nearest labelled prototype, trained by competitive learning (LVQ1, LVQ2.1), and generalised LVQ (GLVQ)~\cite{sato1996glvq} turns this into gradient descent on a smooth cost. ANFIS~\cite{jang1993anfis} writes a Takagi--Sugeno fuzzy system as a five-layer network whose membership functions and rule consequents are learned from data.
+
+\subsection{Metaheuristic hyperparameter optimisation}
+Genetic algorithms (GA)~\cite{holland1975}, particle swarm optimisation (PSO)~\cite{kennedy1995pso}, the grey wolf optimiser (GWO)~\cite{mirjalili2014gwo} and differential evolution (DE)~\cite{storn1997de} are widely used to tune neural networks, including RBF and LVQ models. Bergstra and Bengio~\cite{bergstra2012random} showed that random search is a strong baseline when only a few hyperparameters matter, so a claim that a metaheuristic helps must be tested against random search at the same budget, ideally with multiple seeds and a non-parametric test such as Friedman's~\cite{demsar2006}.
 
 %% =========================================================
 \section{Dataset}
 \label{sec:data}
 
-We use the official OFF Parquet export hosted on Hugging Face~\cite{offhf} (file \texttt{food.parquet}, 7.7\,GB, 111 columns, Open Database License). Each row is one packaged product with its barcode, name, brand, ingredient list, nutrient table, categories, labels, additives, allergens and packaging. The target is \texttt{nova\_group} $\in \{1,2,3,4\}$.
+We use the official OFF Parquet export on Hugging Face~\cite{offhf} (\texttt{food.parquet}, 7.9\,GB, 111 columns, Open Database License). Each row is one packaged product with its barcode, name, brand, ingredient list, nutrient table, categories, labels, additives, allergens and packaging. The target is \texttt{nova\_group} $\in \{1,2,3,4\}$.
 
-We keep products whose \texttt{countries\_tags} list contains \texttt{en:united-states}. The US is the country with the most labeled products: 388,530 of its 993,157 products (39.1\%). The labeled products form the modelling table; the 604,627 unlabeled products are kept to study the population a model would be applied to. The export is refreshed regularly, so counts may shift slightly between downloads.
+We keep products whose \texttt{countries\_tags} contains \texttt{en:united-states}. The US is the country with the most labeled products: 396,467 of its 1,006,843 products (39.4\%). The labeled products form the modelling table; the 610,376 unlabeled products are kept to study the population a model would be applied to. The export is refreshed regularly, so counts shift slightly between downloads.
 
-The dataset is difficult in several ways, each quantified in Section~\ref{sec:eda}. The classes are severely imbalanced. Many fields are missing, and missingness differs sharply between labeled and unlabeled products. Crowd-entered values contain physically impossible numbers. The ingredient text is noisy and duplicated. Nutrients are stored as a nested list. Categories and brands have thousands of distinct values. Text features are sparse and high-dimensional. Finally, the classes overlap in nutrient space.
+The data are difficult in several ways, each quantified in Section~\ref{sec:eda}: severe class imbalance; heavy missingness that differs between labeled and unlabeled products; physically impossible crowd-entered numbers; noisy, duplicated ingredient text; nutrients stored as a nested list that also contains the label; high-cardinality categories and brands; sparse, high-dimensional text; and classes that overlap in every feature space.
 
 %% =========================================================
 \section{Methodology}
 \label{sec:method}
 
-The pipeline runs in a single Google Colab notebook. Part~A loads, cleans and explores the data; Part~B applies reduction, selection and classification.
+Fig.~\ref{fig:pipeline} summarises the pipeline. Phase~1 and Phase~2 are two Jupyter notebooks. Phase~1 saves the split, the feature matrices, the tuned reduction settings and its test predictions, so Phase~2 starts from exactly the same data. Both ran on a Lightning AI studio with one NVIDIA L40S GPU and 16 CPU cores.
 
-\subsection{Loading, flattening and leakage removal}
-The Parquet file is queried with DuckDB~\cite{duckdb}, which reads only the requested columns and keeps memory within a free Colab instance. Nutrients are stored as a list of records \{\textit{name}, \textit{value}, \textit{100g}, \textit{unit}, \dots\}. We pivot the nine core nutrients (energy, fat, saturated fat, carbohydrates, sugars, fiber, proteins, salt, sodium) and the most frequent others into per-100\,g columns. Multilingual fields are reduced to one string, preferring English.
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize,
+  node distance=4mm and 5mm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, text width=2.55cm, fill=#1},
+  box/.default=white,
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  lab/.style={font=\scriptsize\itshape, text=black!65}
+]
+% data preparation row
+\node[box=blue!8] (raw) {Open Food Facts\\Parquet (7.9\,GB,\\4.9\,M products)};
+\node[box=blue!8, right=of raw] (duck) {DuckDB: US filter,\\flatten nutrients,\\remove leakage};
+\node[box=blue!8, right=of duck] (clean) {Cleaning:\\impossible values\\$\rightarrow$ missing};
+\node[box=blue!8, right=of clean] (eda) {Exploratory\\analysis (imbalance,\\missingness, noise)};
+\node[box=blue!8, right=of eda] (split) {Stratified 120k\\sample, 80/20 split\\(96k / 24k)};
+\node[box=blue!8, right=of split] (feat) {84 features: nutrients,\\flags, counts, tags,\\TF-IDF$\rightarrow$SVD text};
+\draw[arr] (raw) -- (duck); \draw[arr] (duck) -- (clean); \draw[arr] (clean) -- (eda); \draw[arr] (eda) -- (split); \draw[arr] (split) -- (feat);
 
-Three fields copy the label: \texttt{nova\_groups}, \texttt{nova\_groups\_tags}, and a \texttt{nova-group} entry inside the nutrient list, present for 96\% of labeled products. A naive flattening of the most frequent nutrients would include this entry as a feature. All three are excluded, as is \texttt{nutrition-score-fr}, a score that OFF computes from the nutrients.
+% phase 1 row
+\node[box=orange!12, below=13mm of raw] (dr) {Reduction: 11 methods\\grid of 85 settings,\\confirmed on 3 samples};
+\node[box=orange!12, right=of dr] (viz) {2-D maps and\\K-Means before\\and after reduction};
+\node[box=orange!12, right=of viz] (fs) {Feature selection:\\filter, wrapper,\\embedded, GA, BPSO};
+\node[box=orange!12, right=of fs] (clf1) {5 classical models\\on all / selected /\\PCA features};
+\node[box=orange!12, right=of clf1] (ev1) {Test metrics, 5-fold CV,\\fit diagnosis,\\ablation};
+\draw[arr] (dr) -- (viz); \draw[arr] (viz) -- (fs); \draw[arr] (fs) -- (clf1); \draw[arr] (clf1) -- (ev1);
+\draw[arr] (feat.south) |- ++(0,-4mm) -| (dr.north);
 
-\subsection{Cleaning}
-Impossible nutrient values are set to missing rather than removing the product, so its text and categories remain usable. A value is impossible if it is negative, exceeds 100\,g per 100\,g, or exceeds 900\,kcal (3,800\,kJ). Saturated fat above total fat and sugars above carbohydrates (with a 0.5\,g tolerance) are also removed. Fat, carbohydrates and proteins are all removed when their sum exceeds 105\,g.
+% phase 2 row
+\node[box=green!10, below=13mm of dr] (clu) {Clustering: HAC,\\K-Means, FCM, SOM,\\DBSCAN on 4 spaces};
+\node[box=green!10, right=of clu] (nets) {MLP, Elman RNN,\\RBF, LVQ, ANFIS\\(GPU populations)};
+\node[box=green!10, right=of nets] (hpo) {HPO: random search,\\GA, PSO, GWO, DE\\(validation macro-F1)};
+\node[box=green!10, right=of hpo] (final) {Default vs tuned:\\retrain on 96k,\\test on 24k};
+\node[box=green!10, right=of final] (ev2) {Metrics, CV, curves,\\Friedman, Wilcoxon,\\McNemar, literature};
+\draw[arr] (clu) -- (nets); \draw[arr, <->] (nets) -- (hpo); \draw[arr] (hpo) -- (final); \draw[arr] (final) -- (ev2);
+\draw[arr, dashed] (ev1.south) -- node[right, lab] {Phase 1 baselines and predictions} (ev2.north);
+\draw[arr, dashed] (dr.south) -- node[left, lab] {tuned UMAP, PCA $k$} (clu.north);
+
+\begin{scope}[on background layer]
+\node[draw=blue!50, dashed, rounded corners, inner sep=2.5mm, fit=(raw)(feat), label={[lab]above:Data preparation (Phase 1, Part A)}] {};
+\node[draw=orange!70, dashed, rounded corners, inner sep=2.5mm, fit=(dr)(ev1), label={[lab, anchor=south east]north east:Phase 1, Part B}] {};
+\node[draw=green!50!black, dashed, rounded corners, inner sep=2.5mm, fit=(clu)(ev2), label={[lab, anchor=north west]south west:Phase 2}] {};
+\end{scope}
+\end{tikzpicture}}
+\caption{The NOVA-Net pipeline. Phase~1 prepares the data, tunes the reduction methods and trains classical baselines; it hands the split, features, tuned settings and test predictions to Phase~2, which adds clustering and metaheuristic-tuned neural and neuro-fuzzy classifiers.}
+\label{fig:pipeline}
+\end{figure*}
+
+\subsection{Loading, flattening, leakage removal and cleaning}
+DuckDB~\cite{duckdb} reads only the requested Parquet columns. Nutrients are stored as a list of records \{\textit{name}, \textit{value}, \textit{100g}, \textit{unit}, \dots\}; we pivot the nine core nutrients (energy, fat, saturated fat, carbohydrates, sugars, fiber, proteins, salt, sodium) and the most frequent others into per-100\,g columns, and reduce multilingual text fields to one string, preferring English. Three fields copy the label: \texttt{nova\_groups}, \texttt{nova\_groups\_tags}, and a \texttt{nova-group} entry inside the nutrient list, present for 86.7\% of labeled products. A naive flattening of the most frequent nutrients would include it as a feature. All three are excluded, as is \texttt{nutrition-score-fr}, a score computed from the nutrients. Impossible values are set to missing (the product is kept): negative values, more than 100\,g per 100\,g or 900\,kcal (3,800\,kJ), saturated fat above fat or sugars above carbohydrates (0.5\,g tolerance), and fat, carbohydrates and proteins together above 105\,g.
 
 \subsection{Sampling, split and feature matrix}
-For Part~B we draw a stratified sample of 120,000 labeled products, which keeps the class shares of the full table. We then split it 80/20 into 96,000 training and 24,000 test products, also stratified. The split is made first. Every step that learns from data (imputation medians, frequent tags, TF-IDF and SVD, scaling, reduction and selection) is fitted on the training part only, so the test set is used only for the final evaluation.
-
-The feature matrix has 84 columns:
+We draw a stratified sample of 120,000 labeled products and split it 80/20 into 96,000 training and 24,000 test products. The split is made first: imputation, tag vocabularies, TF-IDF and SVD, scaling, reduction, selection and tuning are fitted on training data only. The 84 features are:
 \begin{itemize}
-    \item \textbf{Nutrients (17):} the eight core nutrients (sodium dropped as a duplicate of salt) and nine minor nutrients, transformed with $\log(1+x)$ to reduce their heavy right tails and imputed with the training median.
-    \item \textbf{Counts (3):} ingredient count, additive count and number of words in the ingredient text, also log-transformed.
-    \item \textbf{Missing-value flags (9):} one per core nutrient and one for missing ingredient text.
-    \item \textbf{Tags (35):} multi-hot indicators of the 25 most frequent category tags and 10 most frequent label tags, with placeholders such as \texttt{en:undefined} removed.
-    \item \textbf{Text (20):} the first 20 components of a truncated SVD of TF-IDF vectors (1--2-grams, minimum document frequency 5, sublinear term frequency) computed on the ingredient text.
+    \item \textbf{Nutrients (17):} the eight core nutrients (sodium dropped as a duplicate of salt) and nine minor ones, $\log(1+x)$-transformed with median imputation;
+    \item \textbf{Counts (2) and text length (1):} ingredient count, additive count and number of words, log-transformed;
+    \item \textbf{Missing flags (9):} one per core nutrient and one for missing ingredient text;
+    \item \textbf{Tags (35):} multi-hot indicators of the 25 most frequent category tags and 10 most frequent label tags;
+    \item \textbf{Text (20):} 20 truncated-SVD components of TF-IDF vectors (1--2-grams) of the ingredient text.
 \end{itemize}
-All columns are standardised to zero mean and unit variance.
+All columns are standardised.
 
-\subsection{Linear dimensionality reduction}
-\textbf{PCA} finds orthonormal directions $w$ that maximise the variance of the projected data. They are the eigenvectors of the covariance matrix:
+\subsection{Dimensionality reduction and its tuning}
+PCA, LDA and truncated SVD~\cite{bishop2006} are fitted on the 96,000 training products to study the variance spectrum. For 2-D maps we compare eleven methods: PCA, SVD, LDA, Kernel PCA, our own implementation of SNE~\cite{hinton2002sne}, t-SNE~\cite{vandermaaten2008tsne}, UMAP~\cite{mcinnes2018umap}, metric and non-metric MDS~\cite{borg2005mds}, Isomap~\cite{tenenbaum2000isomap} and LLE~\cite{roweis2000lle}. SNE minimises $\sum_i \mathrm{KL}(P_i \| Q_i)$ between Gaussian neighbour probabilities $p_{j|i}$ and $q_{j|i}$ with the gradient
 \begin{equation}
-\Sigma = \tfrac{1}{n} X^\top X, \qquad \Sigma w_k = \lambda_k w_k,
+\frac{\partial C}{\partial y_i} = 2 \sum_j \left(p_{j|i} - q_{j|i} + p_{i|j} - q_{i|j}\right)(y_i - y_j),
 \end{equation}
-where $X$ is centred and $\lambda_k$ is the variance along $w_k$.
+where each $\sigma_i$ is found by binary search to match the perplexity. Our implementation runs the binary search for all points at once and the gradient steps on the GPU.
 
-\textbf{LDA} uses the labels. It finds at most $C-1 = 3$ directions that maximise between-class scatter $S_B$ relative to within-class scatter $S_W$:
-\begin{equation}
-W^\ast = \arg\max_W \frac{\left| W^\top S_B W \right|}{\left| W^\top S_W W \right|}.
-\end{equation}
+\textbf{Tuning protocol.} Each method has a grid of settings (Table~\ref{tab:dr}), 85 in total, and a common default. Four disjoint balanced samples of 2,000 training products (500 per class) are drawn: a \emph{selection} sample on which every setting is scored, and three \emph{confirmation} samples on which the best and default settings are re-run. MDS and SNE use 1,000 points per sample. The selection criterion is the 5-fold accuracy of a 10-nearest-neighbour classifier on the 2-D coordinates (chance 25\%); among settings within 0.5\,pp of the best, the highest trustworthiness~\cite{venna2001trust} wins. We also report the silhouette~\cite{rousseeuw1987} of the true classes. The 85 settings are independent jobs and run in parallel on the 16 CPU cores. For the number of components of PCA, SVD and LDA, each setting is scored by 3-fold macro-F1 of a class-weighted gradient-boosting classifier fitted after the reduction inside each fold.
 
-\textbf{Truncated SVD} factorises the data matrix without centring, $X \approx U_k \Sigma_k V_k^\top$, which is why it also applies to sparse TF-IDF matrices.
-
-\subsection{Nonlinear dimensionality reduction}
-\textbf{Kernel PCA} performs PCA in the feature space of a kernel. We use the RBF kernel $k(x,x') = \exp(-\gamma \|x-x'\|^2)$ with $\gamma = 1/p$, where $p$ is the number of features.
-
-\textbf{SNE}~\cite{hinton2002sne} converts distances into conditional probabilities. In the original space, $x_j$ is a neighbour of $x_i$ with probability
-\begin{equation}
-p_{j|i} = \frac{\exp(-\|x_i - x_j\|^2 / 2\sigma_i^2)}{\sum_{k \neq i} \exp(-\|x_i - x_k\|^2 / 2\sigma_i^2)},
-\end{equation}
-where $\sigma_i$ is set by binary search so that the perplexity $2^{H(P_i)}$ equals 30. In the 2-D map, $q_{j|i}$ uses a Gaussian with fixed variance $\tfrac{1}{2}$. SNE minimises $C = \sum_i \mathrm{KL}(P_i \,\|\, Q_i)$ by gradient descent with momentum, using the gradient
-\begin{equation}
-\frac{\partial C}{\partial y_i} = 2 \sum_j \left(p_{j|i} - q_{j|i} + p_{i|j} - q_{i|j}\right)(y_i - y_j).
-\end{equation}
-SNE is not available in scikit-learn, so we implemented it directly and verified the gradient against a numerical finite difference.
-
-\textbf{t-SNE}~\cite{vandermaaten2008tsne} symmetrises the probabilities and replaces the 2-D Gaussian with a Student-$t$ kernel, $q_{ij} \propto (1 + \|y_i - y_j\|^2)^{-1}$. Its heavy tail relieves SNE's ``crowding problem''.
-
-\textbf{UMAP}~\cite{mcinnes2018umap} builds a fuzzy $k$-nearest-neighbour graph (15 neighbours) and lays it out in 2-D by minimising a cross-entropy between edge weights (minimum distance 0.1).
-
-\textbf{Metric MDS} minimises the stress between original distances $d_{ij}$ and embedded distances $\hat d_{ij}$ with the SMACOF algorithm~\cite{borg2005mds}:
-\begin{equation}
-\mathrm{Stress} = \sum_{i<j} \left(d_{ij} - \hat d_{ij}\right)^2.
-\end{equation}
-\textbf{Non-metric MDS} preserves only the rank order of the distances, through a monotone transformation of $d_{ij}$.
-
-\textbf{Isomap}~\cite{tenenbaum2000isomap} applies MDS to geodesic distances, i.e.\ shortest paths in a 10-nearest-neighbour graph. \textbf{LLE}~\cite{roweis2000lle} writes each point as a weighted combination of its 12 nearest neighbours and finds the 2-D coordinates that keep the same weights.
-
-PCA, LDA and SVD are fitted on all 96,000 training products. Most nonlinear methods scale quadratically with the number of points, so they are fitted on a balanced sample of 2,000 training products (500 per class). MDS and SNE use a 1,000-point subset of it.
-
-\subsection{Evaluating embeddings and clustering}
-Each 2-D embedding is scored with four measures:
+\subsection{Clustering}
+Phase~1 runs K-Means ($k=4$) on the original features and on every tuned 2-D map. Phase~2 compares five families on a balanced sample of 2,000 training products in four spaces: the original 84 features (\emph{before} reduction), PCA with 55 components (95\% of the variance), the tuned UMAP map and the 3-D LDA projection (\emph{after} reduction):
 \begin{itemize}
-    \item \textbf{Silhouette} of the true classes,
-    \begin{equation}
-    s = \frac{1}{N}\sum_{i=1}^{N}\frac{b_i - a_i}{\max(a_i, b_i)},
-    \end{equation}
-    where $a_i$ is the mean distance to points of the same class and $b_i$ the mean distance to the nearest other class.
-    \item \textbf{kNN accuracy}: 5-fold cross-validated accuracy of a 10-nearest-neighbour classifier on the 2-D coordinates. Chance is 25\% on the balanced sample.
-    \item \textbf{Trustworthiness}~\cite{venna2001trust}: whether a point's 10 nearest neighbours in 2-D are also near it in the original space (1 = fully preserved).
-    \item \textbf{K-Means agreement}: K-Means with $k=4$ is run on the embedding, and its clusters are compared with the NOVA labels by the Adjusted Rand Index (ARI) and Normalised Mutual Information (NMI).
+    \item \textbf{Hierarchical agglomerative clustering}, linkage Ward~\cite{ward1963}, complete, average or single;
+    \item \textbf{K-Means}, k-means++ or random initialisation, 1 or 10 restarts;
+    \item \textbf{Fuzzy c-means}~\cite{bezdek1984fcm}, minimising $J_m = \sum_{i,k} u_{ik}^m \lVert x_i - c_k\rVert^2$ with fuzzifier $m \in \{1.25, \dots, 3\}$, quality measured by the partition coefficient $\mathrm{FPC} = \frac{1}{n}\sum_{i,k} u_{ik}^2$ and the Xie--Beni index~\cite{xie1991};
+    \item \textbf{SOM}~\cite{kohonen1990som}, batch training on a $5{\times}5$ to $15{\times}15$ grid with neighbourhood width $\sigma_0 \in \{1, 2, 4\}$, then Ward clustering of the unit weights into four clusters; map quality by quantisation and topographic error;
+    \item \textbf{DBSCAN}~\cite{ester1996dbscan}, with min\_samples $\in \{5, 10, 20\}$ and $\varepsilon$ set to a percentile of the $k$-distance distribution.
 \end{itemize}
-K-Means is also run on the original 84-dimensional features, with elbow and silhouette curves for $k=2,\dots,8$.
+Fuzzy c-means and the SOM are our own PyTorch implementations on the GPU. Each method--space pair is tuned by the silhouette, which does not use the labels, among valid partitions (at least two clusters, at most 30\% noise, no cluster above 95\% of the points and, for fixed-$k$ methods, none below 1\%). Agreement with NOVA is measured by the Adjusted Rand Index (ARI)~\cite{hubert1985ari}, normalised mutual information (NMI) and purity; internal quality also by the Davies--Bouldin~\cite{davies1979} and Calinski--Harabasz~\cite{calinski1974} indices.
 
 \subsection{Feature selection}
-Each method returns a feature subset. All subsets are then scored by the same evaluator: a class-weighted Histogram Gradient Boosting classifier, 3-fold stratified cross-validated macro-F1, on 20,000 training products.
+Twelve methods each return a subset, scored by the same evaluator (class-weighted histogram gradient boosting, 3-fold macro-F1, 20,000 training products): filters (variance, mutual information, ANOVA $F$, $\chi^2$, a correlation filter at $|r| \le 0.9$); wrappers (forward and backward selection from the 30 best features by mutual information, and RFE, each to 15 features); embedded L1, L2 and Elastic Net logistic regression ($C = 0.05$); and a genetic algorithm and binary PSO~\cite{kennedy1997bpso} over binary masks maximising $\text{macro-F1}_{\text{CV}}(X_{:,m}) - 0.02\,|m|/p$. The wrappers and metaheuristics train thousands of logistic regressions. We train all candidate subsets of a search step and all three folds \emph{together} on the GPU: the weights form one tensor and unselected features are masked to zero, with the same objective as scikit-learn ($\sum_i w_i\,\mathrm{CE}_i + \lVert W\rVert^2/2C$, L-BFGS in float64). On all features it gives 0.7907 macro-F1 against 0.7912 for scikit-learn.
 
-\textbf{Filter methods} rank features without a model:
-\begin{itemize}
-    \item variance after min-max scaling, with a threshold of 0.01;
-    \item mutual information $I(X_j;Y)$, with a nearest-neighbour estimator for continuous features;
-    \item the ANOVA $F$ statistic, the ratio of between-class to within-class variance;
-    \item the $\chi^2$ statistic on min-max-scaled features;
-    \item a correlation filter that walks features in order of mutual information and drops any feature with $|r| > 0.9$ to one already kept.
-\end{itemize}
-The top-$k$ filters keep $k=20$ features.
+\subsection{Classical classifiers (Phase 1)}
+Logistic regression, $k$-nearest neighbours ($k=15$), a fully grown decision tree, a random forest (200 trees) and histogram gradient boosting (300 iterations, early stopping)~\cite{sklearn} are trained with class weights on all features, the best selected subset and the 55 PCA components that keep 95\% of the variance.
 
-\textbf{Wrapper methods} search subsets by retraining a model. All three use a class-weighted logistic regression scored by 3-fold macro-F1 on 8,000 training products:
-\begin{itemize}
-    \item sequential forward selection, starting from the 30 features with the highest mutual information and adding one feature at a time;
-    \item sequential backward elimination over the same 30 candidates, removing one at a time;
-    \item recursive feature elimination (RFE) over all 84 features, which repeatedly removes the two with the smallest coefficients.
-\end{itemize}
-Each stops at 15 features.
+\subsection{Neural and neuro-fuzzy classifiers (Phase 2)}
+All five models output four class scores and are trained with class weights $w_c = n / (4 n_c)$.
 
-\textbf{Embedded methods} select during training. Multinomial logistic regression with $C=0.05$ minimises the cross-entropy plus a penalty $\lambda \Omega(w)$:
-\begin{itemize}
-    \item L1 (Lasso), $\Omega = \|w\|_1$, sets weak weights exactly to zero;
-    \item L2 (Ridge), $\Omega = \|w\|_2^2$, only shrinks them, so we keep the 20 features with the largest mean $|w|$;
-    \item Elastic Net, $\Omega = \alpha\|w\|_1 + (1-\alpha)\|w\|_2^2$ with $\alpha = 0.5$, is sparse like L1 but keeps correlated groups together.
-\end{itemize}
+\textbf{MLP.} Two hidden layers, $h^{(1)} = \phi(W_1 x + b_1)$, $h^{(2)} = \phi(W_2 h^{(1)} + b_2)$, softmax output, ReLU or tanh, dropout, class-weighted cross-entropy and AdamW~\cite{loshchilov2019adamw}.
 
-\textbf{Metaheuristics} search the space of binary masks $m \in \{0,1\}^{84}$ directly. Both maximise
+\textbf{Elman network (feedback MLP).} $h_t = \tanh(W_x x + W_h h_{t-1} + b)$ with $h_0 = 0$~\cite{elman1990}. A product is one feature vector, so it is presented for $T$ steps while the context units feed the hidden state back; the class is read from $h_T$ ($T=1$ is an ordinary one-layer MLP). Trained by backpropagation through time.
+
+\textbf{RBF network.} $K$ Gaussian units $\phi_j(x) = \exp(-\lVert x - c_j\rVert^2 / 2\sigma_j^2)$ and a linear output layer~\cite{broomhead1988rbf}. Centres come from GPU K-Means with k-means++ seeding, either on all products or $K/4$ per class; each width is the RMS distance of the centre's members times a factor $s$. Output weights are solved in closed form by class-weighted ridge regression on one-hot targets,
 \begin{equation}
-f(m) = \text{macro-F1}_{\text{CV}}(X_{:,m}) - 0.02\,\frac{|m|}{p},
+W = \big(\Phi^\top D \Phi + \lambda \bar d I\big)^{-1} \Phi^\top D Y,
 \end{equation}
-where the score comes from the wrapper's logistic regression. The small penalty prefers smaller subsets when scores tie.
-\begin{itemize}
-    \item The \textbf{genetic algorithm} evolves 24 masks for 20 generations, using tournament selection (size 3), uniform crossover with probability 0.9, bit-flip mutation with probability $1/p$, and elitism of 2.
-    \item \textbf{Binary PSO}~\cite{kennedy1997bpso} moves 20 particles for 15 iterations with velocity update
-    \begin{equation}
-    v \leftarrow w v + c_1 r_1 (p_{\text{best}} - x) + c_2 r_2 (g_{\text{best}} - x),
-    \end{equation}
-    where $w = 0.7$ and $c_1 = c_2 = 1.5$. A bit is then set with probability $\sigma(v)$.
-\end{itemize}
+where $D$ holds the class weights and $\bar d$ is the mean diagonal of $\Phi^\top D \Phi$, so $\lambda$ is scale-free.
 
-\subsection{Classifiers}
-Five classifiers of increasing flexibility are trained~\cite{sklearn}:
+\textbf{LVQ.} $n$ prototypes per class, initialised by K-Means within the class. For a product $x$ with nearest correct prototype $w^+$ (squared distance $d^+$) and nearest wrong prototype $w^-$ ($d^-$): LVQ1 moves only the winner, towards $x$ if correct and away if not; LVQ2.1 moves both when $x$ lies in a window, $\min(d^+/d^-, d^-/d^+) > (1-\omega)/(1+\omega)$; GLVQ~\cite{sato1996glvq} follows the gradient of $\sum \mathrm{sigmoid}(\mu)$ with $\mu = (d^+ - d^-)/(d^+ + d^-)$. Training uses class-balanced minibatches and a learning rate that decays linearly to zero.
+
+\textbf{ANFIS.} A first-order Takagi--Sugeno system as a five-layer network~\cite{jang1993anfis}: Gaussian memberships $\mu_{rj}(x_j)$, product rule firing $w_r = \prod_j \mu_{rj}(x_j)$ (log domain), normalisation $\bar w_r = w_r/\sum_s w_s$, linear consequents $f_{rk} = a_{rk}^\top x + b_{rk}$, and output $z_k = \sum_r \bar w_r f_{rk}$. A grid partition of $d$ inputs would need $2^d$--$3^d$ rules, so each rule is centred on a training product (a scatter partition, as in clustering-based ANFIS), and all parameters are learned by backpropagation. The inputs are the top-$d$ features by mutual information.
+
+\subsection{Population training on the GPU}
+A metaheuristic generation is a population of $M$ settings of one model. We train them \emph{together}: every weight tensor has a leading dimension $M$, and one minibatch passes through all $M$ networks with batched matrix products. Members differ in layer sizes (tensors are allocated at the largest size and unused units are masked to zero, so they pass no signal and receive no gradient), learning rate, weight decay and dropout (per-member vectors in our batched AdamW, with per-member gradient clipping), and epochs (a member stops updating after its own number of epochs and is scored then). The members' losses are summed before back-propagation; they share no parameters, so each receives exactly its own gradient. RBF populations solve one batched linear system; LVQ populations update all prototype sets with scatter operations.
+
+\subsection{Metaheuristic hyperparameter optimisation}
+Each hyperparameter is encoded in $[0,1]$ and decoded on a linear, logarithmic, integer or categorical scale (Table~\ref{tab:hp}). The training set is split again into 76,800 inner-training and 19,200 validation products; the fitness of a setting is its validation macro-F1. Five optimisers share the same budget, a population of $P = 8$ for $G = 2$ generations after the initial one, i.e.\ 24 evaluations per run:
 \begin{itemize}
-    \item multinomial logistic regression;
-    \item $k$-nearest neighbours ($k=15$);
-    \item a fully grown decision tree;
-    \item a random forest of 200 trees with at least two samples per leaf;
-    \item histogram gradient boosting with up to 300 iterations and early stopping.
+    \item \textbf{Random search}~\cite{bergstra2012random}: 24 uniform settings (the control);
+    \item \textbf{GA}~\cite{holland1975}: tournament selection (size 3), blend crossover BLX-$\alpha$ ($\alpha = 0.3$, $p_c = 0.9$), Gaussian mutation ($\sigma = 0.1$), elitism 2;
+    \item \textbf{PSO}~\cite{kennedy1995pso}: $v \leftarrow w v + c_1 r_1 (p_{\text{best}} - x) + c_2 r_2 (g_{\text{best}} - x)$ with $w$ from 0.9 to 0.4, $c_1 = c_2 = 2$, $|v| \le 0.2$;
+    \item \textbf{GWO}~\cite{mirjalili2014gwo}: every wolf moves to $\frac13 \sum_{L \in \{\alpha,\beta,\delta\}} (X_L - A\,|C X_L - X|)$ with $A = 2ar_1 - a$, $C = 2r_2$ and $a$ from 2 to 0;
+    \item \textbf{DE/rand/1/bin}~\cite{storn1997de}: mutant $a + F(b - c)$, $F = 0.5$, $CR = 0.9$, greedy replacement.
 \end{itemize}
-Class weights inversely proportional to class frequency are used wherever the model supports them, to counter the imbalance. Each model is trained on three feature sets: all 84 features, the best selected subset, and the 56 PCA components that keep 95\% of the variance.
+A setting proposed twice is not re-trained. Each (model, optimiser) pair ran once (one seed). The tuned setting of a model is the best one over all its runs. For RBF and LVQ, the best setting of each optimiser is also kept and evaluated on the test set.
 
 \subsection{Evaluation}
-On the 24,000-product test set we report:
-\begin{itemize}
-    \item accuracy $= (TP+TN)/N$ and error rate $= 1 - $ accuracy;
-    \item per-class precision $TP/(TP+FP)$, recall $TP/(TP+FN)$ and F1 $= 2PR/(P+R)$;
-    \item one-vs-rest ROC-AUC.
-\end{itemize}
-Macro averages treat the four classes equally, which matters under a 28:1 imbalance; weighted averages follow class sizes. We also report:
-\begin{itemize}
-    \item confusion matrices;
-    \item 5-fold stratified cross-validation on 30,000 training products;
-    \item a fit diagnosis comparing training and test macro-F1: a gap above 0.07 is read as overfitting, and both scores below 0.60 as underfitting;
-    \item a learning curve for the best model;
-    \item an ablation that retrains gradient boosting on single feature groups.
-\end{itemize}
+On the 24,000-product test set we report accuracy, error rate, macro and weighted precision, recall and F1, and one-vs-rest ROC-AUC. Macro averages treat the classes equally, which matters under the imbalance. RBF and LVQ scores are turned into probabilities with a softmax whose temperature is fitted on the validation set. We also report confusion matrices, $k$-fold cross-validation (5 folds on 30,000 products for Phase~1, 3 folds on all 96,000 for Phase~2), a fit diagnosis (training macro-F1 above test by more than 0.07 is overfitting, both below 0.60 underfitting), training and learning curves, Friedman and Wilcoxon tests over the optimisers~\cite{demsar2006}, and McNemar's test~\cite{dietterich1998} between each tuned network and the Phase~1 best model on the same test products.
 
 %% =========================================================
 \section{Exploratory Analysis}
 \label{sec:eda}
 
 \subsection{Class imbalance}
-Table~\ref{tab:classes} and Fig.~\ref{fig:classes} show the class distribution. NOVA~4 dominates with 70.5\% of labeled products, while NOVA~2 has only 2.5\%, an imbalance ratio of 28. A classifier that always predicts NOVA~4 would reach 70.5\% accuracy without learning anything.
+NOVA~4 holds 70.2\% of the 396,467 labeled products and NOVA~2 only 3.1\%, an imbalance of 23:1 (Table~\ref{tab:classes}, Fig.~\ref{fig:classes}). Always predicting NOVA~4 would give 70.2\% accuracy.
 
 \begin{table}[t]
 \centering
@@ -264,32 +253,25 @@ Table~\ref{tab:classes} and Fig.~\ref{fig:classes} show the class distribution. 
 \toprule
 Group & Description & Products & Share \\
 \midrule
-1 & Unprocessed / minimally processed & 38,425 & 9.9\% \\
-2 & Processed culinary ingredients & 9,738 & 2.5\% \\
-3 & Processed foods & 66,432 & 17.1\% \\
-4 & Ultra-processed foods & 273,935 & 70.5\% \\
+1 & Unprocessed / minimally processed & 40,042 & 10.1\% \\
+2 & Processed culinary ingredients & 12,115 & 3.1\% \\
+3 & Processed foods & 66,084 & 16.7\% \\
+4 & Ultra-processed foods & 278,226 & 70.2\% \\
 \midrule
- & Total & 388,530 & 100\% \\
+ & Total & 396,467 & 100\% \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\columnwidth]{class_distribution.png}
-\caption{NOVA group distribution of the 388,530 labeled US products.}
+\includegraphics[width=0.92\columnwidth]{class_distribution.png}
+\caption{NOVA group distribution of the 396,467 labeled US products.}
 \label{fig:classes}
 \end{figure}
 
 \subsection{Missing values and the unlabeled population}
-Fig.~\ref{fig:missing} compares missing rates for labeled and unlabeled products. Among labeled products, packaging (98\%) and labels (83\%) are almost empty. Core nutrients are missing for 6--21\% and minor nutrients for 23--78\%. Ingredient text, and the ingredient and additive counts derived from it, are missing for only 1.1\% of labeled products but for 88\% of unlabeled ones.
-
-Breaking down the unlabeled products by available inputs makes the consequence clear. Of the 604,627 unlabeled US products:
-\begin{itemize}
-    \item 69,953 (11.6\%) have ingredient text;
-    \item 394,871 (65.3\%) have nutrition facts but neither ingredients nor categories;
-    \item 94,718 (15.7\%) have no ingredients, categories or nutrition at all.
-\end{itemize}
+Among labeled products, packaging (97.9\%) and labels (82.6\%) are almost empty, core nutrients are missing for 6--21\% and minor nutrients for 25--68\% (Fig.~\ref{fig:missing}). Ingredient text, and the counts derived from it, are missing for only 1.6\% of labeled products but for 88.6\% of unlabeled ones. Of the 610,376 unlabeled US products, 69,844 (11.4\%) have ingredient text, 383,371 (62.8\%) have nutrition facts but neither ingredients nor categories, and 93,107 (15.3\%) have nothing to predict from.
 
 \begin{figure}[t]
 \centering
@@ -299,34 +281,14 @@ Breaking down the unlabeled products by available inputs makes the consequence c
 \end{figure}
 
 \subsection{Impossible values}
-Table~\ref{tab:impossible} lists the most frequent rule violations among labeled products. Raw maxima reach $10^{10}$\,g of sugar per 100\,g, clearly entry errors. After cleaning, every core nutrient lies in $[0, 100]$\,g and energy in $[0, 900]$\,kcal.
-
-\begin{table}[t]
-\centering
-\caption{Most frequent impossible values (labeled US products)}
-\label{tab:impossible}
-\begin{tabular}{lrr}
-\toprule
-Rule violated (per 100\,g) & Products & Share \\
-\midrule
-Fat + carbohydrates + proteins $>$ 105\,g & 15,441 & 4.0\% \\
-Energy $>$ 900\,kcal & 11,277 & 2.9\% \\
-Carbohydrates $>$ 100\,g & 10,452 & 2.7\% \\
-Sugars $>$ 100\,g & 5,103 & 1.3\% \\
-Fat $>$ 100\,g & 4,669 & 1.2\% \\
-Proteins $>$ 100\,g & 907 & 0.2\% \\
-Sugars $>$ carbohydrates + 0.5\,g & 603 & 0.2\% \\
-Saturated fat $>$ fat + 0.5\,g & 410 & 0.1\% \\
-\bottomrule
-\end{tabular}
-\end{table}
+Raw maxima reach $10^{10}$\,g of sugar and $10^{11}$\,g of added sugars per 100\,g. In the current export the rule violations are rarer than in earlier ones: the most frequent are fat + carbohydrates + proteins above 105\,g (1,198 products, 0.3\%), sugars above carbohydrates (906), energy above 900\,kcal (886) and saturated fat above fat (531). After cleaning, every core nutrient lies in $[0, 100]$\,g and energy in $[0, 900]$\,kcal.
 
 \subsection{Nutrients, counts and correlations}
-Fig.~\ref{fig:nutrients} shows the core nutrients by NOVA group. NOVA~2 stands apart (median 643\,kcal and 64\,g fat per 100\,g, reflecting oils and fats), while NOVA~3 and~4 have similar fat and energy but differ in sugars and carbohydrates. The ingredient and additive counts separate the classes far more clearly (Fig.~\ref{fig:counts}). NOVA~4 products have a median of 18 ingredients and 3 additives, NOVA~1 products a median of 2 ingredients and none. In the Spearman correlation matrix (Fig.~\ref{fig:corr}), salt and sodium are almost identical ($\rho = 0.995$), since OFF derives one from the other. Saturated fat and fat ($\rho = 0.86$) and fat and energy ($\rho = 0.73$) are also strongly correlated. The additive count ($\rho = 0.65$) and ingredient count ($\rho = 0.61$) correlate far more with NOVA than any nutrient ($|\rho| \le 0.25$).
+The ingredient and additive counts separate the classes far better than any nutrient (Figs.~\ref{fig:nutrients}--\ref{fig:counts}): NOVA~4 products have a median of 18 ingredients and 3 additives, NOVA~1 products 2 and 0. The Spearman correlation with NOVA is 0.645 for the additive count and 0.616 for the ingredient count, against at most 0.26 for a nutrient. Salt and sodium are almost identical ($\rho = 0.995$), saturated fat and fat ($0.86$) and fat and energy ($0.75$) are strongly correlated. Mutual information agrees: 0.31\,nats for the ingredient count, 0.28 for the additive count, 0.17 for the best nutrient (salt).
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.8\textwidth]{nutrients_by_nova.png}
+\includegraphics[width=0.78\textwidth]{nutrients_by_nova.png}
 \caption{Core nutrients per 100\,g by NOVA group (outliers hidden).}
 \label{fig:nutrients}
 \end{figure*}
@@ -338,35 +300,8 @@ Fig.~\ref{fig:nutrients} shows the core nutrients by NOVA group. NOVA~2 stands a
 \label{fig:counts}
 \end{figure}
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.92\columnwidth]{spearman_corr.png}
-\caption{Spearman correlation among numeric features (labeled US products).}
-\label{fig:corr}
-\end{figure}
-
-\subsection{Ingredient text and categorical fields}
-US ingredient text is almost entirely English: only 0.1\% of texts have more than 5\% non-ASCII characters. It is noisy in other ways:
-\begin{itemize}
-    \item 14.1\% of texts are mostly upper case;
-    \item 2.9\% are shorter than 15 characters;
-    \item 18\% duplicate another product's text exactly.
-\end{itemize}
-Text length grows with processing, from a median of 4 words for NOVA~1 to 36 for NOVA~4 (Fig.~\ref{fig:text}). The most over-represented words per class are interpretable:
-\begin{itemize}
-    \item NOVA~1: \emph{organic, broccoli, beans};
-    \item NOVA~2: \emph{olive, virgin, honey};
-    \item NOVA~3: \emph{salt, sea, garlic};
-    \item NOVA~4: \emph{natural, flavor, syrup, gum, starch}.
-\end{itemize}
-Tag fields have high cardinality: 41,629 brands (the top 100 cover only 24\%), 9,844 categories, 2,474 labels, 543 allergens and 515 additives. In addition, 33,585 labeled products carry only the placeholder category \texttt{en:undefined}. Fig.~\ref{fig:categories} shows that some frequent categories are almost pure in NOVA group while others mix all four.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{text_length.png}
-\caption{Words in the ingredient text by NOVA group (left) and distribution of text length (right).}
-\label{fig:text}
-\end{figure}
+\subsection{Ingredient text, tags and sparsity}
+US ingredient text is almost all English (0.1\% of texts have more than 5\% non-ASCII characters), but noisy: 14.3\% are mostly upper case, 2.9\% are shorter than 15 characters and 18.3\% duplicate another product's text. Text length grows with processing, from a median of 4 words for NOVA~1 to 36 for NOVA~4. The most over-represented words are \emph{organic, semolina} for NOVA~1, \emph{olive, virgin, honey} for NOVA~2, \emph{salt, sea, garlic} for NOVA~3 and \emph{natural, sugar, flavor, corn, syrup, gum} for NOVA~4. Tags have high cardinality: 42,797 brands (the top 100 cover 24\%), 10,259 categories, 2,588 labels, 541 allergens and 518 additives; some frequent categories are pure in NOVA group while others mix all four (Fig.~\ref{fig:categories}). TF-IDF on ingredient text gives 35,324 features at 0.17\% density, and 100 SVD components keep only 24.5\% of the variance. In the scaled nutrient space the classes overlap completely: the silhouette of the NOVA classes is 0.009 on all nine nutrients, $-0.011$ after PCA and $-0.014$ after LDA (Fig.~\ref{fig:pcalda}).
 
 \begin{figure}[t]
 \centering
@@ -375,292 +310,278 @@ Tag fields have high cardinality: 41,629 brands (the top 100 cover only 24\%), 9
 \label{fig:categories}
 \end{figure}
 
-\subsection{Sparsity of the text}
-TF-IDF on ingredient text (1--2-grams, 60,000-product sample) produces 35,432 features with only 0.17\% non-zero entries. The first 100 SVD components retain just 24.5\% of the variance (Fig.~\ref{fig:svd}).
-
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.85\columnwidth]{svd_variance.png}
-\caption{Cumulative explained variance of truncated SVD on TF-IDF ingredient features.}
-\label{fig:svd}
+\includegraphics[width=\columnwidth]{pca_vs_lda.png}
+\caption{Core nutrients projected to 2-D by PCA (left) and LDA (right): the classes overlap in nutrient space.}
+\label{fig:pcalda}
 \end{figure}
 
 %% =========================================================
-\section{Dimensionality Reduction and Clustering}
+\section{Dimensionality Reduction and its Tuning}
 \label{sec:reduction}
 
-\subsection{The feature space before reduction}
-Fig.~\ref{fig:corrall} shows the correlations among all 84 features of the modelling matrix, and Fig.~\ref{fig:pairplot} the four most informative raw features by mutual information on the balanced sample. These are the first text component, the number of words, the ingredient count and the fourth text component. NOVA~4 products extend to longer texts and more ingredients, but all four classes overlap in every pair of features.
+\subsection{Linear methods and the number of components}
+PCA needs 46 of 84 dimensions for 90\% of the variance and 55 for 95\% (Fig.~\ref{fig:linear}): the information is spread out. The first two components are dominated by the nutrient missing-value flags (loadings 0.24--0.26), i.e.\ products with an incomplete nutrition panel, followed by the additive count, sweet snacks and the ingredient count. LDA's three discriminants carry 60.2\%, 25.4\% and 14.4\% of the between-class variance; the first is driven by the ingredient count, text length, missing ingredient text, a text component and salt.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.95\columnwidth]{corr_all_features.png}
-\caption{Correlation between all 84 features before reduction. Blocks of correlated features appear for nutrients, missing flags and related category tags.}
-\label{fig:corrall}
-\end{figure}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.9\columnwidth]{pairplot_top4.png}
-\caption{The four most informative raw features (mutual information), balanced sample, coloured by NOVA group.}
-\label{fig:pairplot}
-\end{figure}
-
-\subsection{Linear methods}
-PCA needs 46 of the 84 dimensions to keep 90\% of the variance and 56 to keep 95\% (Fig.~\ref{fig:linear}). The information is spread out, with no small set of dominant directions. The first component is a ``product complexity'' axis: its largest loadings are the first text component (0.25), the snack category (0.22), text length (0.22), sweet snacks (0.22), ingredient count (0.22), fat and energy. The second component collects the nutrient missing-value flags (loadings 0.26--0.32): products with an incomplete nutrition panel. LDA's three discriminants carry 60.1\%, 26.3\% and 13.6\% of the between-class variance. The first is driven by the ingredient count, text length, missing ingredient text and the additive count. Truncated SVD gives the same 2-D picture as PCA because the features are already standardised.
+As classifier inputs (Fig.~\ref{fig:components}), all 84 features give 0.868 macro-F1. The best reductions keep 70 components (SVD 0.832, PCA 0.830), and three LDA axes give 0.793. Every reduction therefore loses 3.5--7.5 points: the gradient-boosting judge uses the raw, axis-aligned features better than any rotation of them.
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.9\textwidth]{linear_reduction.png}
-\caption{Linear reduction. Left: cumulative variance kept by PCA (95\% at 56 components). Middle: share of between-class variance of the three LDA discriminants. Right: singular values of truncated SVD.}
+\includegraphics[width=0.88\textwidth]{linear_reduction.png}
+\caption{Linear reduction. Left: cumulative variance kept by PCA (95\% at 55 components). Middle: share of between-class variance of the three LDA discriminants. Right: singular values of truncated SVD.}
 \label{fig:linear}
 \end{figure*}
 
-\subsection{Comparison of all methods}
-Fig.~\ref{fig:grid} shows every 2-D embedding coloured by NOVA group, and Table~\ref{tab:dr} scores them.
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{dr_components.png}
+\caption{How many components does a classifier need? 3-fold CV macro-F1 of gradient boosting after PCA, SVD or LDA (fitted inside each fold); dashed line: all 84 features.}
+\label{fig:components}
+\end{figure}
+
+\subsection{Tuning the 2-D methods}
+The 85 settings ran in 1.2 minutes on 16 parallel workers, and the 60 confirmation runs in 1.1 minutes. Fig.~\ref{fig:sens} shows the sensitivity to the parameters. The range between the best and worst setting on the selection sample is largest for Kernel PCA (24.0\,pp), LLE (22.2), non-metric MDS (16.2) and metric MDS (10.7), and small for t-SNE (1.5), UMAP (3.6) and SNE (3.7). Table~\ref{tab:dr} and Fig.~\ref{fig:dvt} compare the default and tuned settings on the three confirmation samples, which played no part in the choice.
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=\textwidth]{embeddings_grid.png}
-\caption{2-D embeddings of the balanced sample by eleven reduction methods, coloured by NOVA group. The first panel shows the data before reduction (two raw features). MDS and SNE use a 1,000-point subset.}
-\label{fig:grid}
+\includegraphics[width=\textwidth]{dr_sensitivity_heatmaps.png}
+\caption{Parameter sensitivity on the selection sample (kNN accuracy): t-SNE, UMAP (Euclidean), LLE and metric MDS.}
+\label{fig:sens}
 \end{figure*}
 
 \begin{table*}[t]
 \centering
-\caption{Comparison of dimensionality-reduction methods (balanced sample; chance kNN accuracy = 25\%)}
+\caption{Tuned dimensionality reduction (2-D, balanced samples; chance kNN accuracy = 25\%). kNN accuracy is the mean $\pm$ s.d.\ over three fresh confirmation samples; K-Means ARI is on confirmation sample~1.}
 \label{tab:dr}
-\setlength{\tabcolsep}{5pt}
-\begin{tabular}{lrrrrrrr}
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{lp{4.3cm}rrrrrr}
 \toprule
-Method & Dims & Points & Silhouette (NOVA) & kNN accuracy & Trustworthiness & K-Means ARI & K-Means NMI \\
+Method & Tuned setting (grid size) & kNN default & kNN tuned & Gain (pp) & Trustw. & Silhouette & K-Means ARI \\
 \midrule
-LDA & 2 & 2,000 & \textbf{0.182} & \textbf{79.5\%} & 0.689 & \textbf{0.422} & \textbf{0.491} \\
-Original (all features) & 84 & 2,000 & 0.028 & 77.3\% & 1.000 & 0.054 & 0.207 \\
-t-SNE & 2 & 2,000 & $-0.032$ & 73.5\% & \textbf{0.983} & 0.067 & 0.089 \\
-UMAP & 2 & 2,000 & $-0.055$ & 71.7\% & 0.976 & 0.056 & 0.147 \\
-SNE (ours) & 2 & 1,000 & $-0.026$ & 68.0\% & 0.905 & 0.109 & 0.165 \\
-Metric MDS & 2 & 1,000 & $-0.006$ & 61.5\% & 0.814 & 0.101 & 0.128 \\
-PCA & 2 & 2,000 & $-0.006$ & 58.4\% & 0.757 & 0.104 & 0.146 \\
-SVD & 2 & 2,000 & $-0.006$ & 58.4\% & 0.757 & 0.104 & 0.146 \\
-LLE & 2 & 2,000 & $-0.206$ & 52.4\% & 0.769 & 0.018 & 0.123 \\
-Kernel PCA (RBF) & 2 & 2,000 & $-0.062$ & 51.3\% & 0.727 & 0.044 & 0.102 \\
-Isomap & 2 & 2,000 & $-0.106$ & 49.5\% & 0.765 & 0.056 & 0.162 \\
-Non-metric MDS$^\dagger$ & 2 & 1,000 & $-0.051$ & 34.9\% & 0.510 & 0.000 & 0.003 \\
+LDA (supervised) & SVD solver (5) & 82.3\% & \textbf{82.3 $\pm$ 1.9\%} & 0.0 & 0.648 & \textbf{0.344} & \textbf{0.588} \\
+Original 84-D & -- & -- & 75.6\% & -- & 1.000 & 0.030 & 0.093 \\
+t-SNE & perplexity 15, exaggeration 24 (10) & 72.6\% & 72.3 $\pm$ 1.8\% & $-0.3$ & \textbf{0.987} & $-0.011$ & 0.064 \\
+Metric MDS & cosine distance, 4 restarts (6) & 55.9\% & 71.4 $\pm$ 3.9\% & $+15.4$ & 0.849 & $-0.001$ & 0.077 \\
+UMAP & 15 neighbours, min\_dist 0.5 (20) & 71.2\% & 71.3 $\pm$ 0.0\% & $+0.1$ & 0.974 & $-0.040$ & 0.062 \\
+Non-metric MDS & cosine, metric-MDS start (4) & 52.9\% & 70.8 $\pm$ 2.3\% & \textbf{+17.9} & 0.815 & $-0.005$ & 0.106 \\
+SVD & ARPACK (3) & 68.7\% & 68.7 $\pm$ 1.9\% & 0.0 & 0.767 & 0.006 & 0.216 \\
+SNE (ours, GPU) & perplexity 15 (4) & 66.6\% & 67.2 $\pm$ 2.1\% & $+0.6$ & 0.918 & $-0.022$ & 0.138 \\
+Kernel PCA & cosine kernel (13) & 54.9\% & 63.5 $\pm$ 1.8\% & $+8.6$ & 0.751 & 0.022 & 0.197 \\
+PCA & no whitening (2) & 59.4\% & 59.4 $\pm$ 8.1\% & 0.0 & 0.755 & $-0.082$ & 0.169 \\
+Isomap & 30 neighbours (5) & 59.0\% & 54.8 $\pm$ 3.2\% & $-4.2$ & 0.787 & $-0.079$ & 0.045 \\
+LLE & standard, 20 neighbours (13) & 57.0\% & 50.4 $\pm$ 5.2\% & $-6.6$ & 0.795 & $-0.287$ & 0.028 \\
 \bottomrule
-\multicolumn{8}{l}{\footnotesize $^\dagger$Did not converge: the solver stopped after its first iteration and returned its random initial layout (0.5\,s).}
 \end{tabular}
 \end{table*}
 
-Three groups emerge. \textbf{LDA}, the only supervised method, is the only one in which the classes form separate regions. It even beats the full 84-dimensional space on kNN accuracy (79.5\% vs 77.3\%), because it compresses exactly the directions that separate the classes. \textbf{Neighbourhood methods} (t-SNE, UMAP, SNE) preserve local structure best: t-SNE keeps 98\% trustworthiness and 73.5\% kNN accuracy in two dimensions. They produce many small, tight islands of products, many of them dominated by one or two NOVA groups. \textbf{Global methods} (PCA, SVD, metric MDS, Kernel PCA, Isomap, LLE) preserve distances or variance over the whole sample and lose more than half of the class information in two dimensions. LLE and Isomap collapse most points into a dense core with a few long arms of NOVA~2 products (oils, sugars), which are the most distinct group.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{dr_default_vs_tuned.png}
+\caption{Default vs tuned setting of every reduction method: kNN accuracy on three fresh samples (error bar = s.d.).}
+\label{fig:dvt}
+\end{figure}
 
-Our SNE implementation converged: the KL cost fell from about 3,500 to 1,650 and levelled off after about 150 iterations. It reaches 68.0\% kNN accuracy, below t-SNE, as expected from the crowding problem that t-SNE was designed to fix: points of different islands are pushed together in the centre of the SNE map. Non-metric MDS failed to converge in our run, and its row should be read as a failed run rather than a property of the data. Initialising it from the metric MDS solution would fix this.
+Three findings stand out. First, the gain from tuning depends on the method. Changing the distance from Euclidean to \emph{cosine} transformed both MDS variants (+15.4 and +17.9\,pp) and Kernel PCA (+8.6\,pp), because cosine distance compares the \emph{direction} of a product's profile (which text components and tags it has) rather than its magnitude. t-SNE and UMAP were already near their best at the default. Second, the confirmation step is necessary: the settings chosen for Isomap and LLE were \emph{worse} than the default on fresh samples ($-4.2$ and $-6.6$\,pp), because their selection-sample advantage was within the noise (their s.d.\ is 3--5\,pp). Third, the ranking is stable: LDA, the only supervised method, keeps the most class information in 2-D (82.3\%, above the 75.6\% of the full 84-D space), followed by the neighbourhood methods t-SNE and UMAP and the cosine MDS maps (71--72\%), which are also the most faithful (trustworthiness 0.97--0.99). Fig.~\ref{fig:grid} shows the tuned maps: the neighbourhood methods produce many small islands of similar products, but the islands mix NOVA groups.
 
-\subsection{Clustering before and after reduction}
-K-Means with four clusters does not rediscover the NOVA groups in the original 84-dimensional space (ARI 0.054, NMI 0.207). The elbow and silhouette curves (Fig.~\ref{fig:elbow}) show no natural cut at $k=4$. The cluster silhouette peaks at $k=3$ and drops sharply at $k=4$. Fig.~\ref{fig:clusters} compares true groups and clusters before and after reduction. In t-SNE and UMAP space the clusters group the many small islands of similar products together, and these groups cut across processing levels (ARI 0.06--0.07). Only in LDA space, which already uses the labels, do the clusters agree with NOVA (ARI 0.422). There one cluster captures the elongated arm of NOVA~2 and the others divide the band from NOVA~1 to NOVA~4.
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{embeddings_grid.png}
+\caption{Tuned 2-D embeddings of confirmation sample~1, coloured by NOVA group, ranked by kNN accuracy. The first panel is the data before reduction (two raw features).}
+\label{fig:grid}
+\end{figure*}
+
+Our GPU SNE converged for all four perplexities (Fig.~\ref{fig:sne}). It is below t-SNE (67.2\% vs 72.3\%), as expected from the crowding problem that t-SNE's Student-$t$ kernel fixes.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{sne_cost.png}
+\caption{KL cost of our SNE implementation during optimisation, for the four perplexities tried.}
+\label{fig:sne}
+\end{figure}
+
+%% =========================================================
+\section{Clustering Before and After Reduction}
+\label{sec:clustering}
+
+\subsection{K-Means on the tuned maps (Phase 1)}
+K-Means with $k = 4$ does not rediscover the NOVA groups in the original space (ARI 0.093, NMI 0.141), and the elbow and silhouette curves show no natural cut at $k = 4$ (Fig.~\ref{fig:elbow}). On the tuned maps the clusters group islands of similar products that cut across processing levels (ARI 0.03--0.22; Table~\ref{tab:dr}, Fig.~\ref{fig:clustba}). Only on the LDA map, which already uses the labels, do clusters agree with NOVA (ARI 0.588).
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{kmeans_elbow.png}
-\caption{K-Means on the original features: inertia (elbow) and cluster silhouette for $k = 2,\dots,8$.}
+\caption{K-Means on the original features: inertia and cluster silhouette for $k = 2, \dots, 8$.}
 \label{fig:elbow}
 \end{figure}
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.95\textwidth]{clustering_before_after.png}
-\caption{Clustering before and after reduction. Top: true NOVA groups. Bottom: K-Means clusters ($k=4$) with their ARI against NOVA. From left: original features (shown on PCA axes), t-SNE, UMAP, LDA.}
-\label{fig:clusters}
+\includegraphics[width=0.9\textwidth]{clustering_before_after.png}
+\caption{Clustering before and after reduction (Phase~1). Top: true NOVA groups. Bottom: K-Means clusters ($k = 4$) with their ARI. From left: original features (on PCA axes), tuned t-SNE, UMAP and LDA.}
+\label{fig:clustba}
+\end{figure*}
+
+\subsection{Five clustering families (Phase 2)}
+Table~\ref{tab:clu} reports the tuned setting of every method in every space, and Fig.~\ref{fig:cluheat} summarises silhouette and ARI. All 160 runs took 15\,s.
+
+\begin{table*}[t]
+\centering
+\caption{Tuned clustering (balanced sample of 2,000 training products). Silhouette (internal, label-free; used to choose the setting) and ARI (agreement with NOVA). Number of clusters in brackets when it differs from 4.}
+\label{tab:clu}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{l lrr lrr lrr lrr}
+\toprule
+ & \multicolumn{3}{c}{Original (84-D)} & \multicolumn{3}{c}{PCA (55-D)} & \multicolumn{3}{c}{UMAP (2-D, tuned)} & \multicolumn{3}{c}{LDA (3-D, supervised)} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}
+Method & Setting & Sil. & ARI & Setting & Sil. & ARI & Setting & Sil. & ARI & Setting & Sil. & ARI \\
+\midrule
+Hierarchical & Ward & 0.144 & 0.046 & Ward & 0.156 & 0.051 & single & 0.481 & 0.034 & Ward & 0.404 & 0.465 \\
+K-Means & random, 10 & 0.150 & 0.057 & k++, 10 & 0.158 & 0.063 & random, 1 & 0.402 & 0.045 & k++, 10 & 0.426 & 0.492 \\
+Fuzzy c-means & $m{=}1.25$ (2) & 0.126 & 0.106 & $m{=}1.25$ (3) & 0.094 & 0.226 & $m{=}1.25$ & 0.399 & 0.063 & $m{=}1.25$ & 0.426 & \textbf{0.494} \\
+SOM & $10{\times}10$, $\sigma_0{=}1$ & 0.186 & 0.061 & $15{\times}15$, $\sigma_0{=}4$ & 0.187 & 0.068 & $5{\times}5$, $\sigma_0{=}1$ & 0.401 & 0.037 & $10{\times}10$, $\sigma_0{=}1$ & 0.401 & 0.413 \\
+DBSCAN & $q{=}0.5$, 20 (8) & 0.238 & 0.043 & $q{=}0.5$, 20 (8) & 0.250 & 0.047 & $q{=}0.5$, 5 (115) & \textbf{0.656} & 0.018 & $q{=}0.5$, 20 (5) & 0.650 & 0.057 \\
+\bottomrule
+\multicolumn{13}{l}{\footnotesize DBSCAN leaves 25--28\% of the products as noise. Fuzzy c-means in 84-D has FPC $= 0.25 = 1/c$: all memberships are uniform (see text).}
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{p2_cluster_scores_heatmap.png}
+\caption{Silhouette (left) and ARI against NOVA (right) of the tuned setting of each clustering method in each space.}
+\label{fig:cluheat}
+\end{figure*}
+
+\textbf{The natural groups are not the NOVA groups.} In every unsupervised space the ARI stays between 0.02 and 0.23. Reduction makes clusters much more compact: silhouettes rise from 0.13--0.24 in the original space to 0.40--0.66 on the UMAP map. The agreement with NOVA does not rise with them, so the compact groups are product types (beverages, snacks, oils, dairy) that cut across processing levels (Fig.~\ref{fig:clugrid}). The K-Means silhouette peaks at $k = 3$ in the original space and at $k = 9$ on UMAP (Fig.~\ref{fig:ksel}), never at 4. Only the LDA space, built from the labels, gives ARI 0.41--0.49 for every family except DBSCAN.
+
+\textbf{Each family fails in its own way.} Single linkage on UMAP wins by silhouette with one large cluster and three isolated islands. DBSCAN finds dense islands (silhouette 0.66 on UMAP, 115 clusters) but labels a quarter of the products as noise, and in 84 dimensions only finds one dense core plus small satellites. Fuzzy c-means collapses in the original space: for every fuzzifier the partition coefficient is exactly $1/c = 0.25$ and the Xie--Beni index explodes ($10^{11}$--$10^{15}$), i.e.\ all centres converge to the data mean and every membership is uniform. This is the known failure of fuzzy c-means in high dimensions, where distances concentrate; on UMAP and LDA it behaves normally (FPC 0.36--0.93 depending on $m$). The SOM preserves topology (topographic error 0.08--0.16, Table~\ref{tab:som}); its U-matrix shows ridges between regions, and only 46\% of its units have a majority NOVA group above 80\% of their products (Fig.~\ref{fig:som}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{p2_clusters_grid.png}
+\caption{Visualisation before and after reduction. Every tuned clustering drawn on the same UMAP map. Columns: the space the clustering was computed in. First row: true NOVA group; DBSCAN noise in grey.}
+\label{fig:clugrid}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{p2_cluster_k_selection.png}
+\caption{Choosing $k$: K-Means inertia and silhouette, fuzzy c-means objective and partition coefficient for $k = 2, \dots, 10$, on the original features and on the UMAP map.}
+\label{fig:ksel}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{SOM grid search on the original features}
+\label{tab:som}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+Grid, $\sigma_0$ & Quant. error & Topogr. error & Silhouette & ARI \\
+\midrule
+$5{\times}5$, 2 & 6.69 & 0.085 & 0.115 & 0.089 \\
+$8{\times}8$, 4 & 5.67 & 0.091 & 0.121 & 0.109 \\
+$10{\times}10$, 1 & 5.23 & 0.155 & \textbf{0.186} & 0.061 \\
+$10{\times}10$, 4 & 5.17 & 0.089 & 0.165 & 0.070 \\
+$15{\times}15$, 4 & \textbf{4.42} & \textbf{0.080} & 0.178 & 0.067 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{p2_som_maps.png}
+\caption{Tuned SOM ($10{\times}10$) on the original features: U-matrix, hit map coloured by majority NOVA group, and two-level clustering of the units.}
+\label{fig:som}
 \end{figure*}
 
 %% =========================================================
 \section{Feature Selection}
 \label{sec:selection}
 
-With all 84 features the common evaluator reaches a cross-validated macro-F1 of 0.874. Table~\ref{tab:fs} compares all twelve methods.
+With all 84 features the evaluator reaches 0.868 macro-F1 (Table~\ref{tab:fs}). The GPU-batched logistic regression made the wrappers fast (forward selection 42\,s, backward 37\,s) and let the GA evaluate 424 subsets in 31\,s and binary PSO converge in 16\,s (Fig.~\ref{fig:gapso}).
 
 \begin{table}[t]
 \centering
-\caption{Feature-selection methods scored by the same evaluator (3-fold CV macro-F1, gradient boosting, 20,000 training products)}
+\caption{Feature selection scored by the same evaluator (3-fold CV macro-F1, gradient boosting, 20,000 training products)}
 \label{tab:fs}
 \begin{tabular}{llrrr}
 \toprule
 Method & Family & Feat. & Macro-F1 & $\Delta$ \\
 \midrule
-None (all features) & -- & 84 & 0.874 & -- \\
-Elastic Net & Embedded & 82 & 0.873 & $-0.001$ \\
-L1 (Lasso) & Embedded & 78 & 0.870 & $-0.004$ \\
-Correlation ($|r|\le0.9$) & Filter & 76 & 0.866 & $-0.008$ \\
-Binary PSO & Metaheur. & 51 & 0.865 & $-0.009$ \\
-Genetic algorithm & Metaheur. & 45 & 0.861 & $-0.013$ \\
-Forward selection & Wrapper & 15 & 0.843 & $-0.031$ \\
-ANOVA $F$ (top 20) & Filter & 20 & 0.842 & $-0.033$ \\
-L2 (Ridge, top 20) & Embedded & 20 & 0.836 & $-0.038$ \\
-Mutual inf. (top 20) & Filter & 20 & 0.835 & $-0.040$ \\
-Backward elimination & Wrapper & 15 & 0.834 & $-0.040$ \\
-RFE & Wrapper & 15 & 0.832 & $-0.042$ \\
-$\chi^2$ (top 20) & Filter & 20 & 0.747 & $-0.127$ \\
+None (all features) & -- & 84 & 0.868 & -- \\
+Elastic Net & Embedded & 83 & 0.868 & 0.000 \\
+Correlation ($|r|\le0.9$) & Filter & 76 & 0.867 & $-0.001$ \\
+L1 (Lasso) & Embedded & 80 & 0.865 & $-0.003$ \\
+Genetic algorithm & Metaheur. & 57 & 0.864 & $-0.004$ \\
+Binary PSO & Metaheur. & 44 & 0.863 & $-0.005$ \\
+L2 (Ridge, top 20) & Embedded & 20 & 0.839 & $-0.029$ \\
+Backward elimination & Wrapper & 15 & 0.834 & $-0.034$ \\
+ANOVA $F$ (top 20) & Filter & 20 & 0.834 & $-0.034$ \\
+Forward selection & Wrapper & 15 & 0.831 & $-0.036$ \\
+RFE & Wrapper & 15 & 0.823 & $-0.045$ \\
+Mutual inf.\ (top 20) & Filter & 20 & 0.822 & $-0.046$ \\
+$\chi^2$ (top 20) & Filter & 20 & 0.759 & $-0.108$ \\
 \bottomrule
 \end{tabular}
 \end{table}
-
-\subsection{Filter methods}
-Sixteen features are nearly constant after min-max scaling. They are mostly minor nutrients (cholesterol, trans fat, calcium, iron, potassium, vitamins A and C, which are tiny per 100\,g) and some weak text components. The three ranking filters disagree in instructive ways (Fig.~\ref{fig:filter}). Mutual information favours the text components, text length and the two counts. ANOVA $F$ favours text length and the counts first, then categories and nutrients. $\chi^2$ is dominated by sparse binary indicators: missing ingredient text, plant-based and fruit-and-vegetable categories, and the organic label. Its subset scores far lower (0.747) because a rare indicator can have a large $\chi^2$ while helping few products. The correlation filter removes only 8 features, which confirms that most features are not linearly redundant.
-
-\begin{figure*}[t]
-\centering
-\includegraphics[width=0.95\textwidth]{filter_scores.png}
-\caption{Filter methods: top 20 features by mutual information, ANOVA $F$ and $\chi^2$ (training sample).}
-\label{fig:filter}
-\end{figure*}
-
-\subsection{Wrapper methods}
-Forward selection took 36\,s, backward elimination 96\,s and RFE 42\,s. All three converge on a similar core: the additive count, text length, a set of text components, and three or four nutrients (salt, fat, proteins, sugars or carbohydrates). Forward selection scored best of the 15-feature subsets (0.843). RFE, which searches all 84 features, also picks the snack, sweet-snack and beverage categories.
-
-\subsection{Embedded methods}
-With $C=0.05$, the L1 penalty removes only 6 features, and Elastic Net only 2 (Fig.~\ref{fig:embedded}). Most features carry some independent information for at least one class. The coefficients are also interpretable. The additive count, the first text component and the ingredient count push strongly towards NOVA~4. Text component~7 pushes towards NOVA~1. Missing ingredient text pushes towards NOVA~2, and the beverage and snack categories push strongly away from it. Elastic Net keeps 82 features with essentially no loss and was therefore chosen as the ``selected'' feature set for the classifiers, although the gain over all 84 features is negligible.
-
-\begin{figure*}[t]
-\centering
-\includegraphics[width=0.95\textwidth]{embedded_coefficients.png}
-\caption{Embedded methods: logistic-regression coefficients per class under L1, L2 and Elastic Net penalties for the 30 most important features (zero = removed).}
-\label{fig:embedded}
-\end{figure*}
-
-\subsection{Metaheuristics}
-Both searches improved steadily (Fig.~\ref{fig:gapso}). The genetic algorithm raised its best fitness from 0.747 to 0.805 over 20 generations (423 distinct subsets evaluated, 223\,s), with the population mean following closely behind. Binary PSO reached 0.794 after 15 iterations (153\,s), with a noisier swarm mean, typical of the stochastic bit sampling. The metaheuristics found the best trade-off between size and score. The GA keeps 54\% of the features (45) and loses only 1.5\% of the score, and PSO keeps 51 features and loses 1.0\%.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{ga_pso_convergence.png}
-\caption{Convergence of the genetic algorithm (left) and binary PSO (right): best and mean fitness per generation or iteration.}
+\caption{Convergence of the genetic algorithm and binary PSO for feature selection.}
 \label{fig:gapso}
 \end{figure}
 
-Across all twelve methods, the features chosen most often are the additive count (selected by nearly every method), the first text components, text length, salt, the ingredient count, missing ingredient text, and the snack categories. These form the core signal of the dataset.
-
-%% =========================================================
-\section{Classification Results}
-\label{sec:models}
-
-\subsection{Test-set performance}
-Table~\ref{tab:models} reports all fifteen model--feature-set combinations on the 24,000-product test set, and Fig.~\ref{fig:modelbars} compares their macro-F1. The tree ensembles lead on every feature set. The best model is the Random Forest on all features: 93.8\% accuracy (error rate 6.2\%), macro-F1 0.910, weighted F1 0.937 and ROC-AUC 0.990. Gradient boosting follows closely (macro-F1 0.896). It has the highest macro recall (0.925) but lower precision (0.872), i.e.\ it predicts the small classes more often. Logistic regression has high recall (0.883) but the lowest precision (0.751): its linear boundaries, combined with class weights, over-predict NOVA~2 and NOVA~3.
-
-Feature selection changes macro-F1 by at most 0.004. PCA costs the tree models the most (Decision Tree $-0.086$, Random Forest $-0.041$), because rotating the features destroys the axis-aligned splits that trees exploit. kNN, which only uses distances, is unchanged (0.829 vs 0.826).
-
-\begin{table*}[t]
-\centering
-\caption{Test-set results (24,000 products) for five classifiers on three feature sets, sorted by macro-F1}
-\label{tab:models}
-\setlength{\tabcolsep}{4.5pt}
-\begin{tabular}{llrrrrrrrrr}
-\toprule
-Features & Model & Feat. & Accuracy & Error & Prec. (macro) & Recall (macro) & F1 (macro) & F1 (weighted) & ROC-AUC & Fit (s) \\
-\midrule
-All & Random Forest & 84 & \textbf{0.938} & \textbf{0.062} & \textbf{0.917} & 0.904 & \textbf{0.910} & \textbf{0.937} & \textbf{0.990} & 86 \\
-Selected & Random Forest & 82 & 0.937 & 0.063 & 0.915 & 0.904 & 0.909 & 0.937 & 0.990 & 88 \\
-All & Gradient Boosting & 84 & 0.920 & 0.080 & 0.872 & \textbf{0.925} & 0.896 & 0.923 & 0.989 & 23 \\
-Selected & Gradient Boosting & 82 & 0.918 & 0.082 & 0.866 & 0.923 & 0.892 & 0.921 & 0.989 & 22 \\
-PCA & Random Forest & 56 & 0.909 & 0.091 & 0.894 & 0.849 & 0.869 & 0.906 & 0.981 & 201 \\
-All & Decision Tree & 84 & 0.899 & 0.101 & 0.861 & 0.862 & 0.862 & 0.899 & 0.904 & 8 \\
-Selected & Decision Tree & 82 & 0.899 & 0.101 & 0.858 & 0.862 & 0.860 & 0.899 & 0.905 & 9 \\
-PCA & Gradient Boosting & 56 & 0.887 & 0.113 & 0.827 & 0.894 & 0.856 & 0.892 & 0.981 & 17 \\
-PCA & kNN ($k$=15) & 56 & 0.884 & 0.116 & 0.840 & 0.821 & 0.829 & 0.881 & 0.966 & 0 \\
-Selected & kNN ($k$=15) & 82 & 0.882 & 0.118 & 0.835 & 0.821 & 0.827 & 0.879 & 0.966 & 0 \\
-All & kNN ($k$=15) & 84 & 0.882 & 0.118 & 0.836 & 0.820 & 0.826 & 0.879 & 0.965 & 0 \\
-All & Logistic Regression & 84 & 0.866 & 0.134 & 0.751 & 0.883 & 0.804 & 0.873 & 0.976 & 10 \\
-Selected & Logistic Regression & 82 & 0.866 & 0.134 & 0.751 & 0.883 & 0.804 & 0.873 & 0.976 & 11 \\
-PCA & Logistic Regression & 56 & 0.855 & 0.145 & 0.733 & 0.870 & 0.788 & 0.862 & 0.971 & 9 \\
-PCA & Decision Tree & 56 & 0.844 & 0.156 & 0.773 & 0.779 & 0.776 & 0.844 & 0.849 & 20 \\
-\bottomrule
-\end{tabular}
-\end{table*}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{model_f1_bars.png}
-\caption{Test macro-F1 by model and feature set.}
-\label{fig:modelbars}
-\end{figure}
-
-\subsection{Per-class results and confusion matrices}
-Table~\ref{tab:perclass} gives the per-class results of the best model, and Fig.~\ref{fig:cmall} the row-normalised confusion matrices of all five models on all features. Fig.~\ref{fig:bestcm} shows the best model's confusion matrix in counts, with its one-vs-rest ROC curves. Per-class AUC is 0.996 for NOVA~1, 0.998 for NOVA~2, 0.979 for NOVA~3 and 0.988 for NOVA~4.
-
-\begin{table}[t]
-\centering
-\caption{Per-class results of the best model (Random Forest, all features)}
-\label{tab:perclass}
-\begin{tabular}{lrrrr}
-\toprule
-Class & Precision & Recall & F1 & Support \\
-\midrule
-1 Unprocessed & 0.924 & 0.933 & 0.929 & 2,374 \\
-2 Culinary ingredients & 0.922 & 0.909 & 0.915 & 601 \\
-3 Processed & 0.865 & 0.803 & 0.833 & 4,104 \\
-4 Ultra-processed & 0.956 & 0.972 & 0.964 & 16,921 \\
-\midrule
-Macro average & 0.917 & 0.904 & 0.910 & 24,000 \\
-Weighted average & 0.937 & 0.938 & 0.937 & 24,000 \\
-\bottomrule
-\end{tabular}
-\end{table}
+The metaheuristics give the best size--score trade-off: binary PSO keeps 44 features (52\%) and loses 0.005, the GA keeps 57 and loses 0.004. Subsets of 15--20 features lose 0.03--0.05, so the features are redundant but no small subset is enough. Seventeen features are nearly constant after min-max scaling (mostly minor nutrients that are tiny per 100\,g). $\chi^2$ is dominated by sparse indicators, which is why its subset scores lowest. Fig.~\ref{fig:votes} shows the features chosen most often: the additive and ingredient counts, text length, the first text components and missing ingredient text form the core signal.
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=\textwidth]{confusion_all_models.png}
-\caption{Row-normalised confusion matrices of the five classifiers on all features (diagonal = per-class recall).}
-\label{fig:cmall}
+\includegraphics[width=0.85\textwidth]{feature_votes.png}
+\caption{Features chosen most often across the twelve selection methods.}
+\label{fig:votes}
 \end{figure*}
+
+%% =========================================================
+\section{Classical Classifiers (Phase 1)}
+\label{sec:models1}
+
+Table~\ref{tab:models1} reports the five classifiers on all features. The Random Forest is the best Phase~1 model: 94.2\% accuracy (error rate 5.8\%), macro-F1 0.920, weighted F1 0.942 and ROC-AUC 0.991. Gradient boosting follows (0.910) with the highest macro recall (0.935). The Elastic Net subset (83 features) changes macro-F1 by at most 0.003; PCA costs the trees the most (Random Forest $-0.036$, decision tree $-0.069$), because rotated features break axis-aligned splits.
+
+\begin{table*}[t]
+\centering
+\caption{Phase 1 classifiers on all 84 features: test set (24,000 products), 5-fold CV (30,000 training products) and fit diagnosis}
+\label{tab:models1}
+\setlength{\tabcolsep}{4.2pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrrl}
+\toprule
+Model & Accuracy & Error & Prec.\ (mac.) & Recall (mac.) & F1 (mac.) & F1 (wt.) & ROC-AUC & CV macro-F1 & Train F1 & Diagnosis \\
+\midrule
+Random Forest & \textbf{0.942} & \textbf{0.058} & \textbf{0.926} & 0.914 & \textbf{0.920} & \textbf{0.942} & \textbf{0.991} & \textbf{0.883} $\pm$ 0.002 & 0.991 & Overfitting (gap 0.071) \\
+Gradient Boosting & 0.926 & 0.074 & 0.890 & \textbf{0.935} & 0.910 & 0.928 & \textbf{0.991} & 0.879 $\pm$ 0.005 & 0.941 & Good fit \\
+Decision Tree & 0.899 & 0.101 & 0.866 & 0.859 & 0.862 & 0.899 & 0.903 & 0.809 $\pm$ 0.003 & 1.000 & Overfitting (gap 0.137) \\
+kNN ($k$=15) & 0.885 & 0.115 & 0.844 & 0.831 & 0.836 & 0.882 & 0.968 & 0.796 $\pm$ 0.005 & 0.847 & Good fit \\
+Logistic Regression & 0.873 & 0.127 & 0.779 & 0.897 & 0.828 & 0.879 & 0.978 & 0.812 $\pm$ 0.007 & 0.824 & Good fit \\
+\bottomrule
+\end{tabular}}
+\end{table*}
 
 \begin{figure*}[t]
 \centering
 \includegraphics[width=0.85\textwidth]{best_cm_roc.png}
-\caption{Best model (Random Forest, all features). Left: confusion matrix in counts. Right: one-vs-rest ROC curves with per-class AUC.}
-\label{fig:bestcm}
+\caption{Phase 1 best model (Random Forest, all features): confusion matrix in counts and one-vs-rest ROC curves.}
+\label{fig:rfcm}
 \end{figure*}
 
-\textbf{Interpreting the confusion matrix.}
-\begin{itemize}
-    \item \textbf{Per-class recall.} The best model recognises ultra-processed foods best (recall 97.2\%) and processed foods worst (80.3\%). Unprocessed foods and culinary ingredients are recognised well (93.3\% and 90.8\%) despite being 10\% and 2.5\% of the data, which shows that class weighting and the distinctive profiles of these groups compensate for their size.
-    \item \textbf{Largest error.} The largest single error is 689 processed products (16.8\% of NOVA~3) predicted as ultra-processed. In the other direction, 389 ultra-processed products are predicted as processed. NOVA~3 and NOVA~4 differ mainly in the presence of a few marker ingredients or additives, which may be listed under many names, or not at all in a short crowd-entered text.
-    \item \textbf{Neighbouring groups.} 78\% of all errors are between neighbouring groups (1$\leftrightarrow$2, 2$\leftrightarrow$3, 3$\leftrightarrow$4). The model usually misjudges the degree of processing by one step rather than confusing opposite ends. Only 56 unprocessed products are labeled ultra-processed, and 65 the other way.
-    \item \textbf{Direction of errors.} More errors push products towards a more processed group (883) than a less processed one (609). For a consumer-facing warning this is the safer direction.
-\end{itemize}
-The other models show the same structure with more errors. Logistic regression mainly loses precision by predicting NOVA~3 for 10\% of NOVA~4 products.
-
-\subsection{Cross-validation and fit diagnosis}
-Table~\ref{tab:cv} reports 5-fold cross-validation and the fit diagnosis. Fold-to-fold standard deviations are small (at most 0.008 macro-F1), so the ranking of models is stable. Cross-validation uses 30,000 training products, so its scores are lower than the test scores of models trained on 96,000. The Random Forest drops from 0.910 to 0.880 and gradient boosting from 0.896 to 0.878. This already shows that the models benefit from more data.
-
-\begin{table*}[t]
-\centering
-\caption{5-fold cross-validation (30,000 training products) and over/underfitting diagnosis (all features)}
-\label{tab:cv}
-\setlength{\tabcolsep}{5pt}
-\begin{tabular}{lrrrrrl}
-\toprule
-Model & CV accuracy & CV macro-F1 & Train macro-F1 & Test macro-F1 & Gap & Diagnosis \\
-\midrule
-Logistic Regression & 0.869 $\pm$ 0.003 & 0.815 $\pm$ 0.004 & 0.820 & 0.804 & 0.015 & Good fit \\
-kNN ($k$=15) & 0.855 $\pm$ 0.004 & 0.785 $\pm$ 0.006 & 0.851 & 0.826 & 0.025 & Good fit \\
-Decision Tree & 0.870 $\pm$ 0.004 & 0.809 $\pm$ 0.008 & 0.999 & 0.862 & 0.138 & Overfitting \\
-Random Forest & \textbf{0.919} $\pm$ 0.002 & \textbf{0.880} $\pm$ 0.006 & 0.991 & \textbf{0.910} & 0.081 & Overfitting \\
-Gradient Boosting & 0.908 $\pm$ 0.001 & 0.878 $\pm$ 0.004 & 0.934 & 0.896 & 0.039 & Good fit \\
-\bottomrule
-\end{tabular}
-\end{table*}
+The Random Forest recognises ultra-processed foods best (recall 97.4\%) and processed foods worst (81.6\%; Fig.~\ref{fig:rfcm}). Its largest error is 614 processed products (15.3\% of NOVA~3) predicted as ultra-processed; 77\% of all errors are between neighbouring groups, and more errors go towards a more processed group (802) than a less processed one (584). Its training macro-F1 is 0.991, just above our overfitting threshold, but its learning curve keeps rising with more data (Fig.~\ref{fig:fit1}). The ablation (Table~\ref{tab:ablation}) shows that ingredient text carries most of the signal (0.858 macro-F1 alone) while nutrients alone reach 0.717.
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.85\textwidth]{fit_learning_curve.png}
-\caption{Left: training vs test macro-F1 for each model (all features). Right: learning curve of the Random Forest (3-fold CV on up to 20,000 products).}
-\label{fig:fit}
+\includegraphics[width=0.8\textwidth]{fit_learning_curve.png}
+\caption{Phase 1 fit diagnosis: training vs test macro-F1 (left) and learning curve of the Random Forest (right).}
+\label{fig:fit1}
 \end{figure*}
-
-The fully grown decision tree memorises the training set (training macro-F1 0.999, test 0.862): classic overfitting. The Random Forest also has a training score near 1 (0.991) and a gap of 0.081, just above our threshold, but it has the best test score of all models. Its learning curve (Fig.~\ref{fig:fit}) shows why this overfitting is benign. The validation score keeps rising, from 0.82 at 2,000 products to 0.88 at 20,000, while the training score stays near 0.99. More data, not less model complexity, is the lever. Gradient boosting has the smallest gap of the strong models (0.039). Logistic regression and kNN fit well but are limited by their simpler decision boundaries. No model underfits: all test macro-F1 scores exceed 0.80.
-
-\subsection{Ablation by feature group}
-\label{sec:ablation}
-Table~\ref{tab:ablation} retrains gradient boosting on single feature groups.
 
 \begin{table}[t]
 \centering
@@ -670,26 +591,221 @@ Table~\ref{tab:ablation} retrains gradient boosting on single feature groups.
 \toprule
 Features & Count & Acc. & F1 (mac.) & AUC \\
 \midrule
-All features & 84 & 0.920 & 0.896 & 0.989 \\
-Without ingr./additive counts & 82 & 0.897 & 0.872 & 0.985 \\
-Ingredient text only & 24 & 0.904 & 0.846 & 0.983 \\
-Nutrients only (+ flags) & 25 & 0.750 & 0.696 & 0.923 \\
-Categories + labels only & 35 & 0.445 & 0.391 & 0.794 \\
+All features & 84 & 0.926 & 0.910 & 0.991 \\
+Without ingr./additive counts & 82 & 0.907 & 0.891 & 0.987 \\
+Ingredient text only & 24 & 0.905 & 0.858 & 0.985 \\
+Nutrients only (+ flags) & 25 & 0.762 & 0.717 & 0.929 \\
+Categories + labels only & 35 & 0.440 & 0.396 & 0.812 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The ingredient text, its 20 SVD components plus the counts and length, carries most of the signal: alone it reaches 0.846 macro-F1, only 0.05 below all features. Nutrients alone reach 0.696, and categories and labels alone only 0.391; categories alone are a weak signal because most are shared across NOVA groups. Removing the ingredient and additive counts, which are direct inputs of OFF's labelling formula, costs only 0.024, because the text components carry much of the same information.
+%% =========================================================
+\section{Metaheuristic-Tuned Neural and Neuro-Fuzzy Classifiers (Phase 2)}
+\label{sec:models2}
+
+\subsection{Search spaces and defaults}
+Table~\ref{tab:hp} lists the hyperparameters, their ranges, the hand-picked defaults (the ``untuned'' baseline) and the tuned settings with their validation macro-F1.
+
+\begin{table*}[t]
+\centering
+\caption{Search spaces, default and tuned settings (validation macro-F1 on 19,200 products)}
+\label{tab:hp}
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{l>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{3.5cm}r>{\raggedright\arraybackslash}p{4.3cm}lr}
+\toprule
+Model & Search space & Default & Val.\ F1 & Tuned setting & Found by & Val.\ F1 \\
+\midrule
+MLP & $h_1 \in [16, 512]$, $h_2 \in [8, 256]$ (log), ReLU/tanh, dropout $[0, 0.5]$, lr $[10^{-4}, 10^{-2}]$, wd $[10^{-6}, 10^{-2}]$, epochs $[5, 40]$ & 128-64, ReLU, dropout 0.2, lr $10^{-3}$, wd $10^{-4}$, 20 ep. & 0.873 & 120-60, ReLU, dropout 0.18, lr $2.8{\times}10^{-3}$, wd $1.1{\times}10^{-4}$, 17 ep. & PSO & 0.888 \\
+Elman RNN & hidden $[16, 256]$, steps $T \in [1, 8]$, lr, wd, epochs as MLP & 64 units, $T{=}4$, lr $10^{-3}$, 20 ep. & 0.878 & 72 units, $T{=}2$, lr $4.0{\times}10^{-3}$, wd $2{\times}10^{-6}$, 40 ep. & Random & 0.887 \\
+RBF & centres $K \in [8, 1024]$, width $s \in [0.1, 10]$, ridge $\lambda \in [10^{-6}, 10]$ (log), global/per-class & $K{=}100$, $s{=}1$, $\lambda{=}10^{-3}$, global & 0.697 & $K{=}592$, $s{=}0.88$, $\lambda{=}6.9{\times}10^{-6}$, per-class & Random & 0.817 \\
+LVQ & prototypes/class $[1, 40]$, LVQ1/LVQ2.1/GLVQ, $\alpha_0 \in [10^{-3}, 0.5]$, window $\omega \in [0.1, 0.5]$, epochs $[3, 30]$ & 5, LVQ1, $\alpha_0{=}0.05$, 10 ep. & 0.693 & 24, LVQ2.1, $\alpha_0{=}0.0078$, $\omega{=}0.125$, 11 ep. & Random & 0.790 \\
+ANFIS & inputs $d \in [3, 12]$, rules $[4, 64]$, width $[0.3, 3]$, lr $[10^{-3}, 0.05]$, wd, epochs $[5, 40]$ & $d{=}6$, 16 rules, width 1, lr $10^{-2}$, 20 ep. & 0.720 & $d{=}10$, 64 rules, width 0.53, lr $1.7{\times}10^{-3}$, 15 ep. & GA & 0.791 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\subsection{Comparison of the optimisers}
+Table~\ref{tab:opt} gives the best validation macro-F1 of every run and Fig.~\ref{fig:conv} the convergence. The whole tuning study (25 runs, up to 600 trained settings) took 7.9 minutes on the GPU.
+
+\begin{table}[t]
+\centering
+\caption{Best validation macro-F1 per model and optimiser (24 evaluations, one seed). Bold: best per model.}
+\label{tab:opt}
+\setlength{\tabcolsep}{3.2pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & Default & Random & GA & PSO & GWO & DE \\
+\midrule
+MLP & 0.873 & 0.885 & 0.886 & \textbf{0.888} & 0.885 & 0.878 \\
+Elman RNN & 0.878 & \textbf{0.887} & 0.873 & 0.878 & 0.875 & 0.882 \\
+RBF & 0.697 & \textbf{0.817} & 0.785 & 0.801 & 0.790 & 0.807 \\
+LVQ & 0.693 & \textbf{0.790} & 0.728 & 0.728 & 0.743 & 0.730 \\
+ANFIS & 0.720 & 0.772 & \textbf{0.791} & 0.754 & 0.771 & 0.778 \\
+\midrule
+Average rank & -- & \textbf{2.0} & 3.6 & 3.2 & 3.4 & 2.8 \\
+Gain vs random (pp) & -- & -- & $-1.75$ & $-2.02$ & $-1.73$ & $-1.51$ \\
+Wilcoxon $p$ vs random & -- & -- & 0.438 & 0.125 & 0.125 & 0.188 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{p2_convergence.png}
+\caption{Convergence of the five optimisers: best validation macro-F1 so far against the number of evaluated settings (population 8, 2 generations, one seed). Dashed: default setting.}
+\label{fig:conv}
+\end{figure*}
+
+Every optimiser improved every model over its default, by far the most for the models with sensitive settings: RBF (+9--12\,pp) and LVQ (+4--10\,pp). With this small budget, however, \textbf{random search was not beaten}: it was best for three of five models and has the best average rank (2.0). The Friedman test over the five models finds no significant difference among the optimisers ($\chi^2 = 3.20$, $p = 0.52$), and no metaheuristic differs significantly from random search (Wilcoxon $p \ge 0.125$). With 24 evaluations, a population-based method has had only two generations to exploit its population, so it behaves much like random sampling, and one lucky random draw (an LVQ2.1 setting for LVQ, a per-class, 592-centre setting for RBF) decides the ranking. The convergence curves (Fig.~\ref{fig:conv}) show that for the MLP and ANFIS the metaheuristics improved faster in the first generation, while for the Elman network, RBF and LVQ a single late random draw overtook them. This comparison therefore has low statistical power; Section~\ref{sec:limits} discusses what a conclusive study needs.
+
+\subsection{What the landscapes show}
+The evaluated settings (Fig.~\ref{fig:land}) explain why RBF and LVQ need tuning. RBF networks need many centres (several hundred) with a width factor near 1 and little ridge regularisation; per-class placement is better than global placement (best 0.817 vs 0.807), because global K-Means puts few centres in the rare NOVA~2 class. For LVQ the variant matters most: LVQ2.1 reached 0.790, GLVQ 0.743 and LVQ1 0.729, and good settings use many prototypes (around 24 per class) with a small learning rate.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{p2_landscapes.png}
+\caption{Hyperparameter landscapes over all evaluated settings: RBF centres vs width factor (marker = placement), RBF ridge, and LVQ prototypes vs learning rate (marker = variant).}
+\label{fig:land}
+\end{figure*}
+
+\subsection{Speed-up of population training}
+Table~\ref{tab:speed} compares training eight settings as one GPU population with training them one by one (five epochs). Population training is 5.1--7.8 times faster for the gradient-trained networks and LVQ, because one minibatch feeds all members in one kernel launch. RBF is the exception (0.8$\times$): its training is one closed-form solve and the cached K-Means, so batching only adds padding.
+
+\begin{table}[t]
+\centering
+\caption{Time to train eight settings (one generation), NVIDIA L40S}
+\label{tab:speed}
+\begin{tabular}{lrrr}
+\toprule
+Model & Population (s) & One by one (s) & Speed-up \\
+\midrule
+MLP & 1.20 & 9.28 & 7.8$\times$ \\
+Elman RNN & 1.93 & 10.45 & 5.4$\times$ \\
+RBF & 1.13 & 0.89 & 0.8$\times$ \\
+LVQ & 1.60 & 8.15 & 5.1$\times$ \\
+ANFIS & 0.83 & 6.36 & 7.7$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Test-set results}
+Every default and tuned model was retrained on all 96,000 training products and evaluated once on the test set (Table~\ref{tab:test2}).
+
+\begin{table*}[t]
+\centering
+\caption{Phase 2 test-set results (24,000 products), default vs tuned, with 3-fold CV on the 96,000 training products (tuned setting) and fit diagnosis}
+\label{tab:test2}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrl}
+\toprule
+Model & Setting & Accuracy & Error & Prec.\ (mac.) & Recall (mac.) & F1 (mac.) & F1 (wt.) & ROC-AUC & CV macro-F1 & Train F1 & Diagnosis \\
+\midrule
+\multirow{2}{*}{Elman RNN} & tuned & \textbf{0.919} & \textbf{0.081} & \textbf{0.868} & 0.925 & \textbf{0.894} & \textbf{0.921} & 0.987 & \textbf{0.886} $\pm$ 0.002 & 0.939 & Good fit (gap 0.045) \\
+ & default & 0.908 & 0.092 & 0.845 & 0.923 & 0.880 & 0.911 & 0.987 & -- & 0.884 & Good fit \\
+\multirow{2}{*}{MLP} & tuned & 0.903 & 0.097 & 0.846 & \textbf{0.930} & 0.881 & 0.908 & \textbf{0.989} & 0.873 $\pm$ 0.003 & 0.888 & Good fit \\
+ & default & 0.912 & 0.088 & 0.845 & 0.928 & 0.882 & 0.915 & 0.988 & -- & 0.891 & Good fit \\
+\multirow{2}{*}{RBF} & tuned & 0.857 & 0.143 & 0.766 & 0.886 & 0.816 & 0.865 & 0.973 & 0.818 $\pm$ 0.003 & 0.822 & Good fit \\
+ & default & 0.781 & 0.219 & 0.638 & 0.799 & 0.695 & 0.795 & 0.941 & -- & 0.689 & Good fit \\
+\multirow{2}{*}{LVQ} & tuned & 0.841 & 0.159 & 0.746 & 0.874 & 0.797 & 0.849 & 0.962 & 0.786 $\pm$ 0.003 & 0.793 & Good fit \\
+ & default & 0.741 & 0.259 & 0.613 & 0.776 & 0.666 & 0.761 & 0.905 & -- & 0.665 & Good fit \\
+\multirow{2}{*}{ANFIS} & tuned & 0.859 & 0.141 & 0.745 & 0.837 & 0.784 & 0.866 & 0.969 & 0.769 $\pm$ 0.004 & 0.781 & Good fit \\
+ & default & 0.805 & 0.195 & 0.657 & 0.775 & 0.698 & 0.819 & 0.951 & -- & 0.700 & Good fit \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+The validation gains carry over to the test set: tuning raised the macro-F1 of LVQ by 13.1\,pp, RBF by 12.1, ANFIS by 8.5 and the Elman network by 1.4. The MLP's tuned and default settings are equal on the test set (0.881 vs 0.882), so its 1.5\,pp validation gain was selection noise: its default was already good. Table~\ref{tab:opttest} evaluates the best setting of \emph{each} optimiser on the test set for RBF and LVQ: for both models the best and the worst optimiser are the same as on validation, so the validation fitness was a reliable guide.
+
+\begin{table}[t]
+\centering
+\caption{Test macro-F1 of the best setting found by each optimiser}
+\label{tab:opttest}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & Default & Random & GA & PSO & GWO & DE \\
+\midrule
+RBF & 0.695 & \textbf{0.816} & 0.789 & 0.803 & 0.792 & 0.803 \\
+LVQ & 0.666 & \textbf{0.797} & 0.714 & 0.713 & 0.734 & 0.707 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The tuned Elman network is the best Phase~2 model (macro-F1 0.894, accuracy 91.9\%, ROC-AUC 0.987). All networks have a higher macro recall than precision (e.g.\ 0.925 vs 0.868 for Elman): the class-weighted loss makes them predict the small classes generously. Fig.~\ref{fig:cm2} shows the confusion matrices. The Elman network recognises culinary ingredients best (recall 95.6\%) and processed foods worst (87.9\%); its precision for NOVA~3 is only 74.4\%, because 1,107 ultra-processed products (6.6\% of NOVA~4) are predicted as processed. 77\% of its errors are between neighbouring groups, but unlike the Random Forest, most errors go towards a \emph{less} processed group (1,484 vs 470). The class weights shift the boundary between NOVA~3 and~4 in the opposite direction from the unweighted majority vote of the forest.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{p2_confusion_all.png}
+\caption{Row-normalised test confusion matrices of the five Phase 2 models, default (top) and tuned (bottom).}
+\label{fig:cm2}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{p2_best_cm_roc.png}
+\caption{Best Phase 2 model (tuned Elman network): confusion matrix in counts, one-vs-rest ROC curves, and macro-average ROC of every tuned model.}
+\label{fig:roc2}
+\end{figure*}
+
+\subsection{Overfitting and underfitting}
+No Phase~2 model overfits or underfits by our rule (Table~\ref{tab:test2}). The 3-fold cross-validation agrees with the test scores within 0.01--0.02 and has small fold-to-fold deviations ($\le 0.004$). The training curves (Fig.~\ref{fig:curves}) are more informative. The tuned Elman network, trained for 40 epochs, opens a gap: its training macro-F1 keeps rising to 0.94 while validation levels off at 0.88 after about 20 epochs, the onset of overfitting that the tuning traded for a small validation gain. LVQ and ANFIS keep training and validation scores close, which, with their lower scores, indicates limited capacity rather than overfitting. The learning curve of the Elman network (Fig.~\ref{fig:lc2}) is still rising at 76,800 products (0.852 at 7,680 to 0.894), so more data would help.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{p2_training_curves.png}
+\caption{Training and validation macro-F1 per epoch of the tuned models (inner split). RBF is trained in closed form.}
+\label{fig:curves}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{p2_learning_curve.png}
+\caption{Learning curve of the tuned Elman network: macro-F1 on its training data and on the validation set.}
+\label{fig:lc2}
+\end{figure}
+
+\subsection{Comparison with the Phase 1 models}
+Fig.~\ref{fig:all} puts all models on the same test set. The two tree ensembles remain best (Random Forest 0.920, gradient boosting 0.910), followed by the Elman network (0.894) and the MLPs (0.881). McNemar's test on the 24,000 paired predictions (Table~\ref{tab:mcnemar}) confirms that the Random Forest makes significantly fewer errors than every network ($p < 10^{-40}$). The tuned RBF, LVQ and ANFIS reach 0.78--0.82, between the linear models (0.83) and the defaults of the same models (0.67--0.70). Tuning made them usable, but not competitive with ensembles on these tabular features.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{p2_all_models_f1.png}
+\caption{Test macro-F1 of every model: Phase~1 classical models (grey) and Phase~2 networks, default (light) and tuned (dark).}
+\label{fig:all}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{McNemar's test, each tuned network vs the Phase~1 Random Forest (24,000 test products)}
+\label{tab:mcnemar}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+Tuned model & Net right, RF wrong & Net wrong, RF right & $\chi^2$ & $p$ \\
+\midrule
+Elman RNN & 596 & 1,164 & 182.7 & $10^{-41}$ \\
+MLP & 609 & 1,552 & 410.6 & $10^{-91}$ \\
+RBF & 469 & 2,506 & 1,393.4 & $<10^{-300}$ \\
+ANFIS & 428 & 2,434 & 1,404.6 & $<10^{-300}$ \\
+LVQ & 466 & 2,897 & 1,755.8 & $<10^{-300}$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
 
 \subsection{Comparison with related work}
-Table~\ref{tab:related} places our results next to published NOVA classifiers. The numbers are taken from each paper and are not directly comparable: datasets, label sources (manual vs OFF's automatic labels) and metrics differ. Weighted F1 and accuracy favour the majority class, so our macro-F1 is the stricter number.
+Table~\ref{tab:related} places our results next to published NOVA classifiers. The numbers are taken from each paper and are not directly comparable: datasets, label sources (manual vs OFF's automatic labels) and metrics differ, and weighted F1 and accuracy favour the majority class, so our macro-F1 is the stricter number. Our Random Forest is close to the text-based model of Hu \emph{et al.} on US data (accuracy 0.942 vs 0.948) and well above the nutrient-only models on OFF~\cite{arora2025off}. Our best network (Elman, accuracy 0.919) is also above them. Our nutrients-only model (0.762) is below the FNDDS studies, whose generic foods are hand-labeled and have complete nutrient panels.
 
 \begin{table*}[t]
 \centering
 \caption{Comparison with related work (figures as reported by each paper)}
 \label{tab:related}
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{4.4cm}}
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{4.2cm}}
 \toprule
 Work & Data & Inputs & Model & Reported performance \\
 \midrule
@@ -698,50 +814,57 @@ Hu \emph{et al.}~\cite{hu2023nutrients} & FLIP Canada, 18,916 products, manual l
 Arora \emph{et al.}~\cite{arora2025fndds} & USDA FNDDS & Nutrients (13--102) & LightGBM, RF, gradient boosting & F1 0.928--0.941 \\
 Arora \emph{et al.}~\cite{arora2025off} & Open Food Facts, 480k--875k products, OFF labels & Nutrients (7--44) & LightGBM, RF, CatBoost & Accuracy 0.80--0.85; F1 0.79--0.84 \\
 \midrule
-\textbf{NOVA-Net (ours)} & Open Food Facts US, 120,000 products, OFF labels & All (84) & Random forest & Accuracy 0.938; macro-F1 0.910; weighted F1 0.937; ROC-AUC 0.990 \\
-\textbf{NOVA-Net (ours)} & Same & Nutrients (25) & Gradient boosting & Accuracy 0.750; macro-F1 0.696; ROC-AUC 0.923 \\
+\textbf{NOVA-Net, Phase 1} & Open Food Facts US, 120,000 products, OFF labels & All (84) & Random forest & Accuracy 0.942; macro-F1 0.920; weighted F1 0.942; ROC-AUC 0.991 \\
+\textbf{NOVA-Net, Phase 1} & Same & Nutrients (25) & Gradient boosting & Accuracy 0.762; macro-F1 0.717; ROC-AUC 0.929 \\
+\textbf{NOVA-Net, Phase 2} & Same & All (84) & Elman RNN, tuned & Accuracy 0.919; macro-F1 0.894; weighted F1 0.921; ROC-AUC 0.987 \\
+\textbf{NOVA-Net, Phase 2} & Same & All (84) & RBF / LVQ, tuned & Accuracy 0.857 / 0.841; macro-F1 0.816 / 0.797 \\
 \bottomrule
 \end{tabular}
 \end{table*}
-
-Our full model is in line with the text-based model of Hu \emph{et al.} on US data (accuracy 0.938 vs 0.948), with a much simpler model, and it is well above the nutrient-only models trained on OFF~\cite{arora2025off}. Our nutrients-only model scores below both FNDDS studies and below the OFF nutrient models. Two reasons are likely. The FNDDS foods are generic, hand-labeled items with complete nutrient panels, while ours are branded products with crowd-entered, often incomplete nutrients. And Arora \emph{et al.} train on several hundred thousand products with dedicated tuning, while our ablation uses a fixed configuration on 96,000.
 
 %% =========================================================
 \section{Discussion}
 \label{sec:discussion}
 
-\textbf{The label is rule-generated.} OFF computes NOVA from ingredient and category markers~\cite{offnova}. Features such as the additive count or ingredient text are therefore inputs of the labelling formula, and their dominance in every selection method and ablation partly reflects that formula. A model using them can still fill missing labels in OFF, but its accuracy overstates how well processing can be inferred from a product's composition, compared with manually labeled data. The ablation without the counts (macro-F1 0.872) and the nutrients-only model (0.696) bound this effect from two sides.
+\textbf{Tuning matters most for the models with fragile defaults.} The default RBF network (100 global centres) and LVQ (5 prototypes, LVQ1) are 12--13 points below their tuned versions, while the MLP's default was already as good as its tuned setting. RBF and LVQ are only as good as the placement and number of their centres or prototypes, and the right number for 84 heterogeneous features is far above textbook defaults. Hyperparameter optimisation is therefore not optional for these models, whatever optimiser is used.
 
-\textbf{A missing label usually means missing ingredients.} 88\% of unlabeled products lack ingredient text, against 1.1\% of labeled ones. The realistic use case is therefore narrower than ``label every product''. The full model can serve about 70,000 unlabeled US products with ingredient text. A nutrition-only model, at about 75\% accuracy, could serve about 395,000 more with lower confidence. About 95,000 products offer nothing to predict from.
+\textbf{At small budgets, random search is the bar to beat.} With 24 evaluations per run, no metaheuristic beat random search, consistent with Bergstra and Bengio~\cite{bergstra2012random}: when only a few hyperparameters matter (here the LVQ variant, the number of centres or prototypes and the learning rate), random sampling covers them well, while two generations are too few for selection, velocity or leader-following to pay off. Our result is not evidence \emph{against} metaheuristics; it shows that their advantage, if any, needs a larger budget and several seeds to appear (Section~\ref{sec:limits}).
 
-\textbf{Supervision matters more than nonlinearity for reduction.} LDA is the only 2-D view that separates the classes, and the best neighbourhood methods (t-SNE, UMAP) preserve product-type structure rather than processing level. For visualisation and exploration, nonlinear methods reveal the dataset's real organisation: many small islands of similar products. For classification, supervised or no reduction is preferable. PCA to 56 components costs the tree models up to 0.09 macro-F1.
+\textbf{GPU population training changes what is affordable.} Training a whole generation at once made the 600-setting tuning study take 7.9 minutes. The same code supports the full budget we designed (population 16, 12 generations, three seeds, about 1,000 evaluations per model and optimiser) at roughly ten times this cost, still within an hour on one GPU.
 
-\textbf{The features are redundant, but no small subset is enough.} The tree ensembles exploit many weak signals at once. Subsets of 15--20 features lose 0.03--0.04 macro-F1, while the GA and PSO halve the feature count for about 1\% of the score. For deployment or interpretability, the GA subset is the best compromise; for raw accuracy, all features.
+\textbf{Ensembles still win on tabular features.} The Random Forest beats every network significantly. The features mix log-scaled nutrients, binary flags, multi-hot tags and dense text components; trees handle such heterogeneous scales and interactions natively, while distance-based models (RBF, LVQ, kNN) suffer from them. The recurrent Elman network is the best network, perhaps because its feedback loop acts as an iterative refinement of the hidden representation.
 
-\textbf{The hardest boundary is NOVA~3 vs NOVA~4.} Most remaining errors involve processed foods predicted as ultra-processed. This boundary depends on single marker ingredients, which may be absent or spelled differently in crowd-entered text. Better text representations, such as more SVD components or a fine-tuned language model as in~\cite{hu2023nutrients}, are the most promising improvement.
+\textbf{The natural groups are product types, not processing levels.} Every unsupervised method and space gives ARI below 0.23 with NOVA, even when the clusters are compact. Processing level is a property \emph{across} product types (a yoghurt can be NOVA~1 or~4), so it is only recovered with supervision (LDA, classifiers).
 
-\textbf{Limitations.}
+\textbf{The label is rule-generated.} OFF computes NOVA from ingredient and category markers~\cite{offnova}. The additive count and ingredient text are inputs of that formula, and their dominance in every selection method and ablation partly reflects it. Models using them can fill missing labels in OFF, but their accuracy overstates how well processing can be inferred from composition. The ablation without the counts (0.891) and the nutrients-only model (0.717) bound this effect.
+
+\textbf{A missing label usually means missing ingredients.} 88.6\% of unlabeled products lack ingredient text, against 1.6\% of labeled ones. The full models can serve about 70,000 unlabeled US products with ingredient text; a nutrition-only model, at about 76\% accuracy, could serve about 383,000 more with lower confidence; about 93,000 offer nothing to predict from.
+
+%% =========================================================
+\section{Limitations}
+\label{sec:limits}
+
 \begin{itemize}
-    \item The study covers only US products, whose text is almost all English.
-    \item The labels are produced by an automatic, experimental formula and inherit its errors.
-    \item 18\% of ingredient texts are exact duplicates. Our random split may place near-identical products on both sides and slightly inflate test scores; a grouped split would remove this.
-    \item The nonlinear reduction methods were fitted on 2,000 points, so their scores are estimates.
-    \item Non-metric MDS did not converge.
-    \item Hyperparameters were fixed rather than tuned.
+    \item \textbf{Small tuning budget.} To keep the Phase~2 notebook under 15 minutes on one GPU, the optimisers used a population of 8 for 2 generations (24 evaluations per run) instead of the designed 16 for 12 (208). Two generations leave little room for selection, crossover, velocity or leader-following to act, which favours random search.
+    \item \textbf{One seed.} Each (model, optimiser) pair ran once, so differences between optimisers are confounded with the luck of one run. The Friedman and Wilcoxon tests are over only five blocks (one per model) and have little power; a difference of 1--3 points cannot be called significant or insignificant with confidence. The designed protocol uses three seeds for RBF, LVQ and the MLP.
+    \item \textbf{Single validation split and 3-fold CV.} The fitness is one 80/20 split of the training set, and Phase~2 cross-validation uses 3 folds instead of 5. The MLP case shows that a 1.5-point validation gain can vanish on the test set.
+    \item \textbf{Small clustering sample.} Phase~2 clustering uses 2,000 products (500 per class) instead of the designed 4,000, and the reduction maps use 1,000--2,000 points; their scores are estimates with a standard deviation of 2--8 points.
+    \item \textbf{Fixed search spaces and architectures.} The MLP has two hidden layers; the Elman network presents a static vector for $T$ steps rather than a true sequence; ANFIS uses a scatter partition and gradient learning instead of the original hybrid least-squares rule; and the search ranges are our own choices.
+    \item \textbf{Data.} Only US products are used, whose text is almost all English. The labels come from OFF's automatic formula and inherit its errors. 18.3\% of ingredient texts are exact duplicates, so a random split may place near-identical products on both sides and slightly inflate test scores; a grouped split would remove this. The modelling sample is 120,000 of 396,467 labeled products.
 \end{itemize}
 
 %% =========================================================
 \section{Conclusion and Future Work}
 \label{sec:conclusion}
 
-We characterised the United States subset of Open Food Facts for predicting food processing level and compared the main families of reduction, selection and classification methods on it. The data are difficult: imbalanced, incomplete, noisy and partly leaky. We addressed this with leakage removal, cleaning, a training-only feature pipeline and macro-averaged evaluation. LDA was the only 2-D reduction that separated the classes. Feature selection showed a redundant feature set in which no small subset suffices, with the genetic algorithm and binary PSO giving the best size--score trade-off. A Random Forest reached 93.8\% accuracy, 0.910 macro-F1 and 0.990 ROC-AUC on held-out products, with most errors between neighbouring NOVA groups. Ingredient text is the most informative input.
+We characterised the US subset of Open Food Facts for predicting food processing level and compared the main families of reduction, clustering, selection and classification methods, with metaheuristic hyperparameter optimisation of five neural and neuro-fuzzy classifiers. Tuning every reduction method and confirming the choice on fresh samples showed which defaults matter (cosine distance for MDS and Kernel PCA) and which choices do not survive confirmation (Isomap, LLE). The natural clusters of the data are product types, not NOVA groups. Hyperparameter optimisation lifted RBF, LVQ and ANFIS by 9--13 points of macro-F1, but with 24 evaluations and one seed random search was as good as GA, PSO, GWO and DE, and a Random Forest (0.920 macro-F1, 94.2\% accuracy, 0.991 ROC-AUC) remained the best model, ahead of the best network, a tuned Elman network (0.894). GPU population training made the tuning study cheap enough to repeat at full scale.
 
 Future work will:
 \begin{itemize}
-    \item tune the ensembles on all 388,530 labeled products;
-    \item enrich the text representation;
-    \item build and calibrate a dedicated nutrition-only model for products without ingredients;
-    \item use grouped splits over duplicate texts;
+    \item rerun the optimiser comparison with the designed budget (population 16, 12 generations, three or more seeds) and add hybrid and multi-objective metaheuristics (accuracy vs model size);
+    \item tune the tree ensembles with the same protocol, and train on all 396,467 labeled products;
+    \item use grouped splits over duplicate texts and richer text representations;
+    \item build a calibrated nutrition-only model for products without ingredients;
     \item extend the study to other countries and languages.
 \end{itemize}
 
@@ -799,14 +922,77 @@ I.~Borg and P.~J.~F. Groenen, \emph{Modern Multidimensional Scaling: Theory and 
 \bibitem{venna2001trust}
 J.~Venna and S.~Kaski, ``Neighborhood preservation in nonlinear projection methods: an experimental study,'' in \emph{Proc. Int. Conf. Artificial Neural Networks (ICANN)}, 2001, pp.~485--491.
 
+\bibitem{rousseeuw1987}
+P.~J. Rousseeuw, ``Silhouettes: a graphical aid to the interpretation and validation of cluster analysis,'' \emph{Journal of Computational and Applied Mathematics}, vol.~20, pp.~53--65, 1987.
+
+\bibitem{ward1963}
+J.~H. Ward, ``Hierarchical grouping to optimize an objective function,'' \emph{Journal of the American Statistical Association}, vol.~58, no.~301, pp.~236--244, 1963.
+
+\bibitem{bezdek1984fcm}
+J.~C. Bezdek, R.~Ehrlich, and W.~Full, ``FCM: the fuzzy c-means clustering algorithm,'' \emph{Computers \& Geosciences}, vol.~10, no.~2--3, pp.~191--203, 1984.
+
+\bibitem{xie1991}
+X.~L. Xie and G.~Beni, ``A validity measure for fuzzy clustering,'' \emph{IEEE Trans. Pattern Analysis and Machine Intelligence}, vol.~13, no.~8, pp.~841--847, 1991.
+
+\bibitem{kohonen1990som}
+T.~Kohonen, ``The self-organizing map,'' \emph{Proceedings of the IEEE}, vol.~78, no.~9, pp.~1464--1480, 1990.
+
+\bibitem{ester1996dbscan}
+M.~Ester, H.-P. Kriegel, J.~Sander, and X.~Xu, ``A density-based algorithm for discovering clusters in large spatial databases with noise,'' in \emph{Proc. 2nd Int. Conf. Knowledge Discovery and Data Mining (KDD)}, 1996, pp.~226--231.
+
+\bibitem{hubert1985ari}
+L.~Hubert and P.~Arabie, ``Comparing partitions,'' \emph{Journal of Classification}, vol.~2, no.~1, pp.~193--218, 1985.
+
+\bibitem{davies1979}
+D.~L. Davies and D.~W. Bouldin, ``A cluster separation measure,'' \emph{IEEE Trans. Pattern Analysis and Machine Intelligence}, vol.~1, no.~2, pp.~224--227, 1979.
+
+\bibitem{calinski1974}
+T.~Cali\'nski and J.~Harabasz, ``A dendrite method for cluster analysis,'' \emph{Communications in Statistics}, vol.~3, no.~1, pp.~1--27, 1974.
+
 \bibitem{guyon2003}
 I.~Guyon and A.~Elisseeff, ``An introduction to variable and feature selection,'' \emph{Journal of Machine Learning Research}, vol.~3, pp.~1157--1182, 2003.
 
 \bibitem{holland1975}
 J.~H. Holland, \emph{Adaptation in Natural and Artificial Systems}. Ann Arbor, MI, USA: University of Michigan Press, 1975.
 
+\bibitem{kennedy1995pso}
+J.~Kennedy and R.~Eberhart, ``Particle swarm optimization,'' in \emph{Proc. IEEE Int. Conf. Neural Networks}, 1995, pp.~1942--1948.
+
 \bibitem{kennedy1997bpso}
 J.~Kennedy and R.~C. Eberhart, ``A discrete binary version of the particle swarm algorithm,'' in \emph{Proc. IEEE Int. Conf. Systems, Man, and Cybernetics}, 1997, pp.~4104--4108.
+
+\bibitem{mirjalili2014gwo}
+S.~Mirjalili, S.~M. Mirjalili, and A.~Lewis, ``Grey wolf optimizer,'' \emph{Advances in Engineering Software}, vol.~69, pp.~46--61, 2014.
+
+\bibitem{storn1997de}
+R.~Storn and K.~Price, ``Differential evolution -- a simple and efficient heuristic for global optimization over continuous spaces,'' \emph{Journal of Global Optimization}, vol.~11, pp.~341--359, 1997.
+
+\bibitem{bergstra2012random}
+J.~Bergstra and Y.~Bengio, ``Random search for hyper-parameter optimization,'' \emph{Journal of Machine Learning Research}, vol.~13, pp.~281--305, 2012.
+
+\bibitem{demsar2006}
+J.~Dem\v{s}ar, ``Statistical comparisons of classifiers over multiple data sets,'' \emph{Journal of Machine Learning Research}, vol.~7, pp.~1--30, 2006.
+
+\bibitem{dietterich1998}
+T.~G. Dietterich, ``Approximate statistical tests for comparing supervised classification learning algorithms,'' \emph{Neural Computation}, vol.~10, no.~7, pp.~1895--1923, 1998.
+
+\bibitem{rumelhart1986}
+D.~E. Rumelhart, G.~E. Hinton, and R.~J. Williams, ``Learning representations by back-propagating errors,'' \emph{Nature}, vol.~323, pp.~533--536, 1986.
+
+\bibitem{elman1990}
+J.~L. Elman, ``Finding structure in time,'' \emph{Cognitive Science}, vol.~14, no.~2, pp.~179--211, 1990.
+
+\bibitem{broomhead1988rbf}
+D.~S. Broomhead and D.~Lowe, ``Multivariable functional interpolation and adaptive networks,'' \emph{Complex Systems}, vol.~2, pp.~321--355, 1988.
+
+\bibitem{sato1996glvq}
+A.~Sato and K.~Yamada, ``Generalized learning vector quantization,'' in \emph{Advances in Neural Information Processing Systems 8}, 1996, pp.~423--429.
+
+\bibitem{jang1993anfis}
+J.-S.~R. Jang, ``ANFIS: adaptive-network-based fuzzy inference system,'' \emph{IEEE Trans. Systems, Man, and Cybernetics}, vol.~23, no.~3, pp.~665--685, 1993.
+
+\bibitem{loshchilov2019adamw}
+I.~Loshchilov and F.~Hutter, ``Decoupled weight decay regularization,'' in \emph{Proc. Int. Conf. Learning Representations (ICLR)}, 2019.
 
 \bibitem{duckdb}
 M.~Raasveldt and H.~M\"uhleisen, ``DuckDB: an embeddable analytical database,'' in \emph{Proc. ACM SIGMOD Int. Conf. Management of Data}, 2019, pp.~1981--1984.
